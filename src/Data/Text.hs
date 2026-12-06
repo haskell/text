@@ -378,6 +378,7 @@ instance Ord Text where
     compare = compareText
 
 instance Read Text where
+    readsPrec p str = [(pack x,y) | (x,y) <- readsPrec p str]
     readPrec = P.fmap pack readPrec
     readListPrec = readListPrecDefault
 

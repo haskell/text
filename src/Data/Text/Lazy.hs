@@ -336,6 +336,7 @@ instance Show Text where
     showsPrec p ps r = showsPrec p (unpack ps) r
 
 instance Read Text where
+    readsPrec p str = [(pack x,y) | (x,y) <- readsPrec p str]
     readPrec = P.fmap pack readPrec
     readListPrec = readListPrecDefault
 
