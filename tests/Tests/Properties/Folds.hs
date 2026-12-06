@@ -32,6 +32,7 @@ import qualified Data.Char as Char
 
 #ifdef MIN_VERSION_tasty_inspection_testing
 import Test.Tasty.Inspection (inspectTest, (==~))
+import Tests.Utils (inspectionTest)
 import GHC.Exts (inline)
 #endif
 
@@ -274,7 +275,7 @@ testFolds =
       testProperty "tl_foldlM'" tl_foldlM',
 #ifdef MIN_VERSION_tasty_inspection_testing
       let _unused = ['_S_foldl'_from_foldlM', '_S_foldl'] in
-      $(inspectTest ('_S_foldl'_from_foldlM' ==~ '_S_foldl')),
+      inspectionTest $(inspectTest ('_S_foldl'_from_foldlM' ==~ '_S_foldl')),
 #endif
       testCase "fold_apart" fold_apart,
 

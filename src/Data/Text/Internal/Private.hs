@@ -14,6 +14,7 @@ module Data.Text.Internal.Private
       runText
     , span_
     , spanAscii_
+    , isLibraryBuiltWithOptimizationsEnabled
     ) where
 
 import Control.Monad.ST (ST, runST)
@@ -59,3 +60,26 @@ runText act = runST (act $ \ !marr !len -> do
                              arr <- A.unsafeFreeze marr
                              return $! text arr 0 len)
 {-# INLINE runText #-}
+
+-- | Whether this library was built with optimizations enabled.
+--
+-- Without optimizations, the functions of this library have no optimized
+-- unfoldings, so rewrite rules and fusion cannot work through them in a
+-- module that uses them, even if that module is optimized. The inspection
+-- tests of this library check for this, so they use this value to skip
+-- themselves.
+--
+-- The value comes from a rewrite rule that fires only when this module is
+-- optimized. It is @NOINLINE@, so that the rule does not fire again in the
+-- module that uses it instead.
+--
+-- @since 2.1.6
+isLibraryBuiltWithOptimizationsEnabled :: Bool
+isLibraryBuiltWithOptimizationsEnabled = optimizationsEnabled
+{-# NOINLINE isLibraryBuiltWithOptimizationsEnabled #-}
+
+optimizationsEnabled :: Bool
+optimizationsEnabled = False
+{-# NOINLINE optimizationsEnabled #-}
+
+{-# RULES "optimizationsEnabled" optimizationsEnabled = True #-}
