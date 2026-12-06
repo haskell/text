@@ -34,6 +34,8 @@ t_Ord s           = (compare s) `eq` (compare (T.pack s) . T.pack)
 tl_Ord s          = (compare s) `eq` (compare (TL.pack s) . TL.pack)
 t_Read            = id       `eq` (T.unpack . read . show)
 tl_Read           = id       `eq` (TL.unpack . read . show)
+t_ReadList        = id       `eq` (map T.unpack . read . show . map T.pack)
+tl_ReadList       = id       `eq` (map TL.unpack . read . show . map TL.pack)
 t_Show            = show     `eq` (show . T.pack)
 tl_Show           = show     `eq` (show . TL.pack)
 t_mappend s       = mappend s`eqP` (unpackS . mappend (T.pack s))
@@ -74,6 +76,8 @@ testInstances =
     testProperty "tl_Ord" tl_Ord,
     testProperty "t_Read" t_Read,
     testProperty "tl_Read" tl_Read,
+    testProperty "t_ReadList" t_ReadList,
+    testProperty "tl_ReadList" tl_ReadList,
     testProperty "t_Show" t_Show,
     testProperty "tl_Show" tl_Show,
     testProperty "t_mappend" t_mappend,

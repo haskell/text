@@ -265,6 +265,7 @@ import Data.Text.Internal.Private (span_)
 import Data.Text.Internal (Text(..), StrictText, empty, firstf, mul, safe, text, append, pack)
 import Data.Text.Internal.Unsafe.Char (unsafeWrite)
 import Data.Text.Show (singleton, unpack, unpackCString#, unpackCStringAscii#)
+import GHC.Read (Read(readPrec, readListPrec), readListPrecDefault)
 import qualified Prelude as P
 import Data.Text.Unsafe (Iter(..), iter, iter_, lengthWord8, reverseIter,
                          reverseIter_, unsafeHead, unsafeTail, iterArray, reverseIterArray)
@@ -377,7 +378,8 @@ instance Ord Text where
     compare = compareText
 
 instance Read Text where
-    readsPrec p str = [(pack x,y) | (x,y) <- readsPrec p str]
+    readPrec = P.fmap pack readPrec
+    readListPrec = readListPrecDefault
 
 -- | @since 1.2.2.0
 --

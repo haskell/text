@@ -224,6 +224,7 @@ import Prelude (Char, Bool(..), Maybe(..), String,
                 Monad(..), pure, (<$>),
                 (&&), (+), (-), (.), ($), (++),
                 error, fst, flip, fmap, fromIntegral, not, otherwise, quot, snd)
+import GHC.Read (Read(readPrec, readListPrec), readListPrecDefault)
 import qualified Prelude as P
 import Control.Arrow (first)
 import Control.DeepSeq (NFData(..))
@@ -335,7 +336,8 @@ instance Show Text where
     showsPrec p ps r = showsPrec p (unpack ps) r
 
 instance Read Text where
-    readsPrec p str = [(pack x,y) | (x,y) <- readsPrec p str]
+    readPrec = P.fmap pack readPrec
+    readListPrec = readListPrecDefault
 
 -- | @since 1.2.2.0
 instance Semigroup Text where
