@@ -7,6 +7,7 @@ module Tests.Utils
     , withRedirect
     , withTempFile
     , emptyTempFile
+    , inspectionTest
     ) where
 
 import Control.Exception (SomeException, bracket_, evaluate, try)
@@ -15,6 +16,8 @@ import System.IO.Temp (withSystemTempFile, emptySystemTempFile)
 import GHC.IO.Handle.Internals (withHandle)
 import System.IO (Handle, hFlush, hIsOpen, hIsWritable)
 import Test.QuickCheck (Property, ioProperty, property, (===), counterexample)
+import Test.Tasty (TestTree, testGroup)
+import Data.Text.Internal.Private (isLibraryBuiltWithOptimizationsEnabled)
 
 -- Ensure that two potentially bottom values (in the sense of crashing
 -- for some inputs, not looping infinitely) either both crash, or both
@@ -48,3 +51,12 @@ withRedirect tmp h = bracket_ swap swap
         hh <- withHandle "spam" h $ \hh ->
           return (tmph,hh)
         return (hh,())
+
+-- | Run an inspection test only if the library was built with optimizations.
+-- Without them, its functions have no optimized unfoldings to inline, so the
+-- Core that the test inspects is not optimized either, and the test fails
+-- even though the test module itself is optimized.
+inspectionTest :: TestTree -> TestTree
+inspectionTest t
+  | isLibraryBuiltWithOptimizationsEnabled = t
+  | otherwise = testGroup "skipped: the library was built without optimizations" []
