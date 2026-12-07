@@ -233,42 +233,50 @@ foreign import ccall unsafe "_hs_text_is_valid_utf8" c_is_valid_utf8
 --     'validateUtf8Chunk' ('Data.ByteString.take' n chunk) = (n, Just 'startUtf8State')
 --     @
 validateUtf8Chunk :: ByteString -> (Int, Maybe Utf8State)
-validateUtf8Chunk bs = validateUtf8ChunkFrom 0 bs (,)
+validateUtf8Chunk bs = validateUtf8ChunkFrom maxBound 0 bs (,)
 
 -- Assume bytes up to offset @ofs@ have been validated already.
+--
+-- The validator reads all of its input, also after an invalid byte.
+-- So it gets windows that start at @window@ bytes and double in size:
+-- a small @window@ makes an invalid byte at distance d cost O(d),
+-- not O(B.length bs - ofs).
 --
 -- Using CPS lets us inline the continuation and avoid allocating a @Maybe@
 -- in the @decode...@ functions.
 {-# INLINE validateUtf8ChunkFrom #-}
-validateUtf8ChunkFrom :: forall r. Int -> ByteString -> (Int -> Maybe Utf8State -> r) -> r
-validateUtf8ChunkFrom ofs bs k
+validateUtf8ChunkFrom :: forall r. Int -> Int -> ByteString -> (Int -> Maybe Utf8State -> r) -> r
   -- B.isValidUtf8 is buggy before bytestring-0.11.5.3 / bytestring-0.12.1.0.
   -- MIN_VERSION_bytestring does not allow us to differentiate
   -- between 0.11.5.2 and 0.11.5.3 so no choice except demanding 0.12.1+.
 #if defined(SIMDUTF) || MIN_VERSION_bytestring(0,12,1)
-  | guessUtf8Boundary > 0 &&
-    -- the rest of the bytestring is valid utf-8 up to the boundary
-    (
-#ifdef SIMDUTF
-      withBS (B.drop ofs bs) $ \ fp _ -> unsafeDupablePerformIO $
-        unsafeWithForeignPtr fp $ \ptr -> (/= 0) <$>
-          c_is_valid_utf8 ptr (fromIntegral guessUtf8Boundary)
-#else
-      B.isValidUtf8 $ B.take guessUtf8Boundary (B.drop ofs bs)
-#endif
-    ) = slowValidateUtf8ChunkFrom (ofs + guessUtf8Boundary)
-    -- No
-  | otherwise = slowValidateUtf8ChunkFrom ofs
+validateUtf8ChunkFrom window ofs bs k
+  = slowValidateUtf8ChunkFrom (validPrefixEnd ofs window)
   where
-    len = B.length bs - ofs
-    isBoundary n p = len >= n && p (B.index bs (ofs + len - n))
-    guessUtf8Boundary
-      | isBoundary 1 (<= 0x80) = len      -- last char is ASCII (common short-circuit)
-      | isBoundary 1 (0xc2 <=) = len - 1  -- last char starts a two-(or more-)byte code point
-      | isBoundary 2 (0xe0 <=) = len - 2  -- pre-last char starts a three-or-four-byte code point
-      | isBoundary 3 (0xf0 <=) = len - 3  -- third to last char starts a four-byte code point
-      | otherwise = len
+    validPrefixEnd i w
+      | j > i && isValidUtf8Slice i (j - i) =
+          if end == B.length bs then j else validPrefixEnd j (2 * w)
+      | otherwise = i
+      where
+        end = i + min w (B.length bs - i)
+        j = guessUtf8Boundary end
+    isValidUtf8Slice i n =
+#ifdef SIMDUTF
+      withBS (B.drop i bs) $ \ fp _ -> unsafeDupablePerformIO $
+        unsafeWithForeignPtr fp $ \ptr -> (/= 0) <$>
+          c_is_valid_utf8 ptr (fromIntegral n)
 #else
+      B.isValidUtf8 $ B.take n (B.drop i bs)
+#endif
+    isBoundary end n p = end - n >= ofs && p (B.index bs (end - n))
+    guessUtf8Boundary end
+      | isBoundary end 1 (< 0x80) = end      -- last char is ASCII (common short-circuit)
+      | isBoundary end 1 (0xc2 <=) = end - 1  -- last char starts a two-(or more-)byte code point
+      | isBoundary end 2 (0xe0 <=) = end - 2  -- pre-last char starts a three-or-four-byte code point
+      | isBoundary end 3 (0xf0 <=) = end - 3  -- third to last char starts a four-byte code point
+      | otherwise = end
+#else
+validateUtf8ChunkFrom _ ofs bs k
   = slowValidateUtf8ChunkFrom ofs
   where
 #endif
@@ -328,13 +336,13 @@ validateUtf8ChunkFrom ofs bs k
 --     ==> 'validateUtf8More' s (chunk '<>' more) = 'Data.Bifunctor.first' ('Data.ByteString.length' chunk '+') ('validateUtf8More' s' more)
 --     @
 validateUtf8More :: Utf8State -> ByteString -> (Int, Maybe Utf8State)
-validateUtf8More st bs = validateUtf8MoreCont st bs (,)
+validateUtf8More st bs = validateUtf8MoreCont maxBound st bs (,)
 
 -- CPS: inlining the continuation lets us make more tail calls and avoid
 -- allocating a @Maybe@ in @decodeWith1/2@.
 {-# INLINE validateUtf8MoreCont #-}
-validateUtf8MoreCont :: Utf8State -> ByteString -> (Int -> Maybe Utf8State -> r) -> r
-validateUtf8MoreCont st@(Utf8State s0 part) bs k
+validateUtf8MoreCont :: Int -> Utf8State -> ByteString -> (Int -> Maybe Utf8State -> r) -> r
+validateUtf8MoreCont window st@(Utf8State s0 part) bs k
   | len > 0 = loop 0 s0
   | otherwise = k (- partUtf8Len part) (Just st)
   where
@@ -342,7 +350,7 @@ validateUtf8MoreCont st@(Utf8State s0 part) bs k
     -- Complete an incomplete code point (if there is one)
     -- and then jump to validateUtf8ChunkFrom
     loop !i s
-      | s == utf8AcceptState = validateUtf8ChunkFrom i bs k
+      | s == utf8AcceptState = validateUtf8ChunkFrom window i bs k
       | i < len =
         case updateDecoderState (B.index bs i) s of
           s' | s' == utf8RejectState -> k (- partUtf8Len part) Nothing
@@ -413,7 +421,7 @@ utf8StateToStrictBuilder = partUtf8ToStrictBuilder . partialUtf8CodePoint
 --     @
 decodeUtf8More :: Utf8State -> ByteString -> (StrictTextBuilder, ByteString, Maybe Utf8State)
 decodeUtf8More s bs =
-  validateUtf8MoreCont s bs $ \len ms ->
+  validateUtf8MoreCont maxBound s bs $ \len ms ->
     let builder | len <= 0 = mempty
                 | otherwise = utf8StateToStrictBuilder s
                   <> SB.unsafeFromByteString (B.take len bs)
@@ -476,7 +484,7 @@ decodeUtf8With1 ::
   HasCallStack =>
 #endif
   OnDecodeError -> String -> ByteString -> Text
-decodeUtf8With1 onErr msg bs = validateUtf8ChunkFrom 0 bs $ \len ms -> case ms of
+decodeUtf8With1 onErr msg bs = validateUtf8ChunkFrom maxBound 0 bs $ \len ms -> case ms of
     Just s
       | len == B.length bs ->
         let !(SBS.SBS arr) = SBS.toShort bs in
@@ -504,13 +512,13 @@ decodeUtf8With2 ::
   HasCallStack =>
 #endif
   OnDecodeError -> String -> Utf8State -> ByteString -> (StrictTextBuilder, ByteString, Utf8State)
-decodeUtf8With2 onErr msg s0 bs = loop s0 0 mempty
+decodeUtf8With2 onErr msg s0 bs = loop s0 0 mempty maxBound
   where
-    loop s i !builder =
+    loop s i !builder window =
       let nonEmptyPrefix len = builder
             <> utf8StateToStrictBuilder s
             <> SB.unsafeFromByteString (B.take len (B.drop i bs))
-      in validateUtf8MoreCont s (B.drop i bs) $ \len ms -> case ms of
+      in validateUtf8MoreCont window s (B.drop i bs) $ \len ms -> case ms of
         Nothing ->
           if len < 0
           then
@@ -519,11 +527,11 @@ decodeUtf8With2 onErr msg s0 bs = loop s0 0 mempty
             let builder' = builder <> skipIncomplete onErr msg s
             -- Note: loop is strict on builder, so if onErr raises an error it will
             -- be forced here, short-circuiting the loop as desired.
-            in loop startUtf8State i builder'
+            in loop startUtf8State i builder' 64
           else
             let builder' = nonEmptyPrefix len
                   <> handleUtf8Error onErr msg (B.index bs (i + len))
-            in loop startUtf8State (i + len + 1) builder'
+            in loop startUtf8State (i + len + 1) builder' 64
         Just s' ->
           let builder' = if len <= 0 then builder else nonEmptyPrefix len
               undecoded = if B.length bs >= partUtf8Len (partialUtf8CodePoint s')
