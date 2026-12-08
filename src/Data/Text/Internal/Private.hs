@@ -14,6 +14,7 @@ module Data.Text.Internal.Private
       runText
     , span_
     , spanAscii_
+    , isLibraryBuiltWithRulesEnabled
     ) where
 
 import Control.Monad.ST (ST, runST)
@@ -59,3 +60,13 @@ runText act = runST (act $ \ !marr !len -> do
                              arr <- A.unsafeFreeze marr
                              return $! text arr 0 len)
 {-# INLINE runText #-}
+
+isLibraryBuiltWithRulesEnabled :: Bool
+isLibraryBuiltWithRulesEnabled = rulesEnabled
+{-# NOINLINE isLibraryBuiltWithRulesEnabled #-}
+
+rulesEnabled :: Bool
+rulesEnabled = False
+{-# NOINLINE rulesEnabled #-}
+
+{-# RULES "rulesEnabled" rulesEnabled = True #-}
