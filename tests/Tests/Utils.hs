@@ -17,7 +17,7 @@ import GHC.IO.Handle.Internals (withHandle)
 import System.IO (Handle, hFlush, hIsOpen, hIsWritable)
 import Test.QuickCheck (Property, ioProperty, property, (===), counterexample)
 import Test.Tasty (TestTree, testGroup)
-import Data.Text.Internal.Private (isLibraryBuiltWithOptimizationsEnabled)
+import Data.Text.Internal.Private (isLibraryBuiltWithRulesEnabled)
 
 -- Ensure that two potentially bottom values (in the sense of crashing
 -- for some inputs, not looping infinitely) either both crash, or both
@@ -52,11 +52,12 @@ withRedirect tmp h = bracket_ swap swap
           return (tmph,hh)
         return (hh,())
 
--- | Run an inspection test only if the library was built with optimizations.
--- Without them, its functions have no optimized unfoldings to inline, so the
--- Core that the test inspects is not optimized either, and the test fails
--- even though the test module itself is optimized.
+-- | Run an inspection test only if the library was built with rewrite rules
+-- enabled. Without them (e.g., when built with @-O0@), its functions have no
+-- optimized unfoldings to inline, so the Core that the test inspects is not
+-- optimized either, and the test fails even though the test module itself is
+-- optimized.
 inspectionTest :: TestTree -> TestTree
 inspectionTest t
-  | isLibraryBuiltWithOptimizationsEnabled = t
-  | otherwise = testGroup "skipped: the library was built without optimizations" []
+  | isLibraryBuiltWithRulesEnabled = t
+  | otherwise = testGroup "skipped: the library was built without rules enabled" []
