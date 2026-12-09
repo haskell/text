@@ -54,7 +54,7 @@ module Data.Text
     -- $fusion
 
     -- * Types
-      Text
+      Text (Empty, (:<), (:>))
     , StrictText
 
     -- * Creation and elimination
@@ -63,11 +63,6 @@ module Data.Text
     , unpack
     , singleton
     , empty
-
-    -- * Pattern matching
-    , pattern Empty
-    , pattern (:<)
-    , pattern (:>)
 
     -- * Basic interface
     , cons

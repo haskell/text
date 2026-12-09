@@ -47,7 +47,7 @@ module Data.Text.Lazy
     -- $replacement
 
     -- * Types
-      Text
+      Text (Empty, (:<), (:>))
     , LazyText
 
     -- * Creation and elimination
@@ -62,11 +62,6 @@ module Data.Text.Lazy
     , fromStrict
     , foldrChunks
     , foldlChunks
-
-    -- * Pattern matching
-    , pattern Empty
-    , pattern (:<)
-    , pattern (:>)
 
     -- * Basic interface
     , cons
