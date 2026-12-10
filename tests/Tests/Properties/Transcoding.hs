@@ -16,7 +16,7 @@ import Data.Functor (void)
 import Data.Maybe (isNothing)
 import Data.Word (Word8)
 import Test.QuickCheck hiding ((.&.))
-import Test.Tasty (TestTree, testGroup)
+import Test.Tasty (TestTree, testGroup, localOption, mkTimeout)
 import Test.Tasty.QuickCheck (testProperty)
 import Test.Tasty.HUnit ((@?=), assertBool, assertFailure, testCase)
 import Tests.QuickCheckUtils
@@ -350,6 +350,17 @@ t_decode_utf8_lenient :: Property
 t_decode_utf8_lenient = forAllShrinkShow arbitrary shrink (show . BL.toChunks) $ \bs ->
     decodeLL bs === (TL.fromStrict . decodeL . B.concat . BL.toChunks) bs
 
+-- Long inputs with many invalid bytes decode the same at once as one byte at a time.
+t_decode_utf8_lenient_long :: Property
+t_decode_utf8_lenient_long = forAll genMixed $ \bs ->
+    decodeL bs === (TL.toStrict . decodeLL . BL.fromChunks . map B.singleton . B.unpack) bs
+  where
+    genMixed = B.concat <$> scale (* 4) (listOf (oneof [E.encodeUtf8 <$> arbitrary, genInvalidUTF8]))
+
+-- Each invalid byte used to cost a scan of the rest of the input.
+t_decode_utf8_lenient_linear =
+  decodeL (B.replicate 3000000 0xff) @?= T.replicate 3000000 (T.singleton '\xfffd')
+
 -- See http://unicode.org/faq/utf_bom.html#gen8
 -- A sequence such as <110xxxxx2 0xxxxxxx2> is illegal ...
 -- When faced with this illegal byte sequence ... a UTF-8 conformant process
@@ -515,6 +526,10 @@ testTranscoding =
     ],
     testGroup "error recovery" [
       testProperty "t_decode_utf8_lenient" t_decode_utf8_lenient,
+      testProperty "t_decode_utf8_lenient_long" t_decode_utf8_lenient_long,
+      -- Emulated CI runs tests over 100 times slower; before the fix this took minutes.
+      localOption (mkTimeout 90000000) $
+        testCase "t_decode_utf8_lenient_linear" t_decode_utf8_lenient_linear,
       testProperty "t_decode_with_error2" t_decode_with_error2,
       testProperty "t_decode_with_error3" t_decode_with_error3,
       testProperty "t_decode_with_error4" t_decode_with_error4,
