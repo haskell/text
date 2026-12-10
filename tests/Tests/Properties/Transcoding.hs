@@ -359,7 +359,7 @@ t_decode_utf8_lenient_long = forAll genMixed $ \bs ->
 
 -- Each invalid byte used to cost a scan of the rest of the input.
 t_decode_utf8_lenient_linear =
-  decodeL (B.replicate 1000000 0xff) @?= T.replicate 1000000 (T.singleton '\xfffd')
+  decodeL (B.replicate 3000000 0xff) @?= T.replicate 3000000 (T.singleton '\xfffd')
 
 -- See http://unicode.org/faq/utf_bom.html#gen8
 -- A sequence such as <110xxxxx2 0xxxxxxx2> is illegal ...
@@ -527,8 +527,8 @@ testTranscoding =
     testGroup "error recovery" [
       testProperty "t_decode_utf8_lenient" t_decode_utf8_lenient,
       testProperty "t_decode_utf8_lenient_long" t_decode_utf8_lenient_long,
-      -- Emulated CI runs it without -O. Before the fix it took 40 s.
-      localOption (mkTimeout 10000000) $
+      -- Emulated CI runs tests over 100 times slower; before the fix this took minutes.
+      localOption (mkTimeout 90000000) $
         testCase "t_decode_utf8_lenient_linear" t_decode_utf8_lenient_linear,
       testProperty "t_decode_with_error2" t_decode_with_error2,
       testProperty "t_decode_with_error3" t_decode_with_error3,
