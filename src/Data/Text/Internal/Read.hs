@@ -1,3 +1,5 @@
+{-# LANGUAGE CPP #-}
+
 -- |
 -- Module      : Data.Text.Internal.Read
 -- Copyright   : (c) 2014 Bryan O'Sullivan
@@ -14,6 +16,7 @@ module Data.Text.Internal.Read
     , IParser(..)
     , T(..)
     , decimalToDouble
+    , fromDecimalInteger
     , digitToInt
     , hexDigitToInt
     , maxExponentDigits
@@ -64,6 +67,15 @@ instance Monad (IParser t) where
 -- A sequence of decimal digits, with its length including leading zeros.
 data T = T !Integer !Int
 
+-- Before GHC 9.2, 'fromInteger' can truncate large integers when converting
+-- to 'Double'. Use 'fromRational' for values outside the exact range.
+fromDecimalInteger :: Fractional a => Integer -> a
+{-# INLINE fromDecimalInteger #-}
+#if !MIN_VERSION_base(4,16,0)
+fromDecimalInteger n | n > 2 ^ (53 :: Int) = fromRational (n % 1)
+#endif
+fromDecimalInteger n = fromInteger n
+
 -- | Convert the unsigned whole and fractional parts and the signed exponent.
 decimalToDouble :: Integer -> T -> Int -> Double
 decimalToDouble real (T frac fracDigits) power
@@ -79,9 +91,9 @@ decimalToDouble real (T frac fracDigits) power
   -- because 2^53 + 1 rounds down to 2^53.
   | -22 <= e && e <= 22 && fracDigits <= 22 && m < 2 ^ (53 :: Int) =
       if e < 0 then m / 10 ^ negate e else m * 10 ^ e
-  | e == 0 = fromInteger n
+  | e == 0 = fromDecimalInteger n
   | e < 0 = fromRational (n % 10 ^ negate e)
-  | otherwise = fromInteger (n * 10 ^ e)
+  | otherwise = fromDecimalInteger (n * 10 ^ e)
   where
     m = fromInteger real * 10 ^ fracDigits + fromInteger frac
     n | fracDigits == 0 = real

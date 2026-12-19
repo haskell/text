@@ -260,7 +260,7 @@ floaty f = runP $ do
         else pure $ (if esw == ord8 '+' then id else negate)
                       (T.foldl' (\n d -> n * 10 + digitToInt d) 0 ds)
   let n = if fracDigits == 0 && power == 0
-          then fromInteger real
+          then fromDecimalInteger real
           else f real fraction power
   return $! if sw == ord8 '+'
             then n
