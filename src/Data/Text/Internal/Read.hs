@@ -13,6 +13,7 @@ module Data.Text.Internal.Read
       IReader
     , IParser(..)
     , T(..)
+    , decimalToDouble
     , digitToInt
     , hexDigitToInt
     , maxExponentDigits
@@ -28,6 +29,8 @@ import Control.Arrow (first)
 import Control.Monad (ap)
 import Data.Bits (finiteBitSize)
 import Data.Char (ord)
+import Data.Int (Int64)
+import Data.Ratio ((%))
 
 type IReader t a = t -> Either String (a,t)
 
@@ -58,7 +61,31 @@ instance Monad (IParser t) where
 -- But given the code compiles fine with a post-MFP GHC 8.6+ we don't need
 -- one just yet.
 
+-- A sequence of decimal digits, with its length including leading zeros.
 data T = T !Integer !Int
+
+-- | Convert the unsigned whole and fractional parts and the signed exponent.
+decimalToDouble :: T -> T -> Int -> Double
+decimalToDouble (T real realDigits) (T frac fracDigits) power
+  -- Bound the powers of ten by the input length, even for huge exponents.
+  -- The value is below 10^(power + realDigits), even with leading zeros.
+  -- Anything below 10^-324 rounds to zero, and 10^309 overflows.
+  | power < 0 && power + realDigits <= -324 = 0
+  | n == 0 = 0
+  | e > 308 = 1 / 0
+  | e == 0 = fromInteger n
+  -- Clinger's fast path: both operands are exact, so only the result
+  -- rounds. 10^22 is exact because 5^22 fits in 53 bits, but 5^23 doesn't.
+  | -22 <= e && e <= 22 && n <= 2 ^ (53 :: Int) =
+      if e < 0 then fromInteger n / 10 ^ negate e
+               else fromInteger n * 10 ^ e
+  | e < 0 = fromRational (n % 10 ^ negate e)
+  | otherwise = fromInteger (n * 10 ^ e)
+  where
+    n | real == 0 = frac
+      | otherwise = real * 10 ^ fracDigits + frac
+    -- Subtracting the fractional digit count can overflow a 32-bit Int.
+    e = fromIntegral power - fromIntegral fracDigits :: Int64
 
 -- | The number of digits that always fit in an 'Int'. An exponent with more
 -- significant digits is out of range.
