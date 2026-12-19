@@ -87,9 +87,11 @@ double_rounding = once $ conjoin
       T.double (T.pack s `T.append` "!") === Right (n, "!") .&&.
       TL.double (TL.fromChunks (map T.singleton s) `TL.append` "!") === Right (n, "!")
   | s <- [ "0.22205470678050224", "0.22205470678050226"
+         , "900719925474099.1", "900719925474099.3"
          , "9007199254740992e-22", "9007199254740993e-22"
          , "1e22", "1e23", "12.34e-20", "6e-23", "-1.3e-2"
-         , "5e-324", "1000e-310", "17976931348623157e292", "0e400"
+         , "1e-325", "25e-325", "5e-324", "1000e-310"
+         , "17976931348623157e292", "0e400"
          , "1" ++ replicate 1000 '0' ++ "e-1000"
          , "0." ++ replicate 999 '0' ++ "1e1000"
          ]
@@ -146,6 +148,9 @@ testRead =
     testProperty "t_double" t_read_double,
     testProperty "tl_double" tl_read_double,
     testProperty "double rounding" double_rounding,
+    testProperty "double incomplete fraction" $
+      T.double "3.e4" === Right (3, ".e4") .&&.
+      TL.double (TL.fromChunks ["3.", "e4"]) === Right (3, ".e4"),
 
     testProperty "t_rational" t_read_rational,
     testProperty "t_rational 1.3e-2" (t_read_rational 1.3e-2),

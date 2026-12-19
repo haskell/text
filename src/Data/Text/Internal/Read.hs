@@ -27,7 +27,7 @@ module Data.Text.Internal.Read
 import Control.Applicative as App (Applicative(..))
 import Control.Arrow (first)
 import Control.Monad (ap)
-import Data.Bits (finiteBitSize)
+import Data.Bits (finiteBitSize, shiftR)
 import Data.Char (ord)
 import Data.Int (Int64)
 import Data.Ratio ((%))
@@ -65,24 +65,27 @@ instance Monad (IParser t) where
 data T = T !Integer !Int
 
 -- | Convert the unsigned whole and fractional parts and the signed exponent.
-decimalToDouble :: T -> T -> Int -> Double
-decimalToDouble (T real realDigits) (T frac fracDigits) power
-  -- Bound the powers of ten by the input length, even for huge exponents.
-  -- The value is below 10^(power + realDigits), even with leading zeros.
-  -- Anything below 10^-324 rounds to zero, and 10^309 overflows.
-  | power < 0 && power + realDigits <= -324 = 0
-  | n == 0 = 0
+decimalToDouble :: Integer -> T -> Int -> Double
+decimalToDouble real (T frac fracDigits) power
+  | real == 0 && frac == 0 = 0
+  -- Avoid building a huge denominator for e.g. 1e-100000000. If the
+  -- whole part is below 2^k, the mantissa is below 10^k, so scaling
+  -- by 10^(-324-k) rounds to zero. Otherwise k is bounded by its bit size.
+  | power <= -324 && real `shiftR` (-324 - power) == 0 = 0
   | e > 308 = 1 / 0
+  -- Clinger's fast path. Powers through 10^22 are exact since 5^22 fits
+  -- in 53 bits. The parts are nonnegative, so if m is below 2^53 then
+  -- every intermediate integer was exact too. Use a strict comparison
+  -- because 2^53 + 1 rounds down to 2^53.
+  | -22 <= e && e <= 22 && fracDigits <= 22 && m < 2 ^ (53 :: Int) =
+      if e < 0 then m / 10 ^ negate e else m * 10 ^ e
   | e == 0 = fromInteger n
-  -- Clinger's fast path: both operands are exact, so only the result
-  -- rounds. 10^22 is exact because 5^22 fits in 53 bits, but 5^23 doesn't.
-  | -22 <= e && e <= 22 && n <= 2 ^ (53 :: Int) =
-      if e < 0 then fromInteger n / 10 ^ negate e
-               else fromInteger n * 10 ^ e
   | e < 0 = fromRational (n % 10 ^ negate e)
   | otherwise = fromInteger (n * 10 ^ e)
   where
-    n | real == 0 = frac
+    m = fromInteger real * 10 ^ fracDigits + fromInteger frac
+    n | fracDigits == 0 = real
+      | real == 0 = frac
       | otherwise = real * 10 ^ fracDigits + frac
     -- Subtracting the fractional digit count can overflow a 32-bit Int.
     e = fromIntegral power - fromIntegral fracDigits :: Int64

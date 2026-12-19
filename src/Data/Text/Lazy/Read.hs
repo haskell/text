@@ -66,17 +66,10 @@ decimal :: Integral a => Reader a
 {-# SPECIALIZE decimal :: Reader Word16 #-}
 {-# SPECIALIZE decimal :: Reader Word32 #-}
 {-# SPECIALIZE decimal :: Reader Word64 #-}
-decimal = decimalWith const
-
--- Keep the digit count when parsing the parts of a floating-point number.
-decimalWith :: Integral a => (a -> Int -> b) -> Reader b
-{-# INLINE decimalWith #-}
-decimalWith f txt
+decimal txt
     | T.null h  = Left "input does not start with a digit"
-    | otherwise = Right (f n (int64ToInt (lengthWord8 h)), t)
-  where
-    (# h, t #) = spanAscii_ (\w -> w - ord8 '0' < 10) txt
-    n = integer base10 (fromIntegral . digitToInt) h
+    | otherwise = Right (integer base10 (fromIntegral . digitToInt) h, t)
+  where (# h, t #)  = spanAscii_ (\w -> w - ord8 '0' < 10) txt
 
 -- | Read a hexadecimal integer, consisting of an optional leading
 -- @\"0x\"@ followed by at least one hexadecimal digit. Input is
@@ -122,11 +115,15 @@ hex txt
 -- It may be arbitrarily long.
 {-# INLINE integer #-}
 integer :: Integral a => Base -> (Char -> Word) -> Text -> a
-integer (Base { base, maxWord, maxDigits }) digit t0
+integer b digit t = integerWithLength b digit (lengthWord8 t) t
+
+-- Reuse the byte length of the fractional part without traversing the chunks again.
+{-# INLINE integerWithLength #-}
+integerWithLength :: Integral a => Base -> (Char -> Word) -> Int64 -> Text -> a
+integerWithLength (Base { base, maxWord, maxDigits }) digit n0 t0
   | n0 <= maxDigits' = fromIntegral (word base digit t0)
   | otherwise = scanWords [word' t01] (n0 - mswSize) t02
   where
-    n0 = lengthWord8 t0
     -- Split the most significant word from t0 so the remainder's length is a multiple of maxDigits
     mswSize = (n0 - 1) `mod` maxDigits' + 1
     !(t01, t02) = T.splitAtWord mswSize t0
@@ -185,7 +182,7 @@ signed f = runP (signa (P f))
 -- >rational "1e9223372036854775808" == Left "exponent out of range"
 rational :: Fractional a => Reader a
 {-# SPECIALIZE rational :: Reader Double #-}
-rational = floaty $ \(T real _) (T frac fracDigits) power ->
+rational = floaty $ \real (T frac fracDigits) power ->
   -- We must be careful to prevent DDoS attacks: if the return type is 'Double',
   -- a client rightfully expects 'rational' to operate within bounded memory.
   -- Thus if power is small, we can compute fraction with full precision and divide.
@@ -225,7 +222,9 @@ sign :: Parser Word8
 sign = perhaps (ord8 '+') $ charAscii (\c -> c == ord8 '-' || c == ord8 '+')
 
 asciiDigits :: Parser Text
-asciiDigits = P $ \txt -> let (# h, t #) = spanAscii_ (\w -> w - ord8 '0' < 10) txt in Right (h, t)
+{-# INLINE asciiDigits #-}
+asciiDigits = P $ \txt -> case spanAscii_ (\w -> w - ord8 '0' < 10) txt of
+  (# h, t #) -> Right (h, t)
 
 charAscii :: (Word8 -> Bool) -> Parser Word8
 charAscii p = P $ \case
@@ -236,14 +235,19 @@ charAscii p = P $ \case
     then Right (c, if len <= 1 then ts else Chunk (T.Text arr (off + 1) (len - 1)) ts)
     else Left "character does not match"
 
-floaty :: Fractional a => (T -> T -> Int -> a) -> Reader a
+floaty :: Fractional a => (Integer -> T -> Int -> a) -> Reader a
 {-# INLINE floaty #-}
 floaty f = runP $ do
   sw <- sign
-  whole@(T real _) <- P (decimalWith T)
+  real <- P decimal
   fraction@(T _ fracDigits) <- perhaps (T 0 0) $ do
     _ <- charAscii (== ord8 '.')
-    P (decimalWith T)
+    ds <- asciiDigits
+    let len = lengthWord8 ds
+        n = integerWithLength base10 (fromIntegral . digitToInt) len ds
+    if len == 0
+      then err "input does not start with a digit"
+      else pure (T n (int64ToInt len))
   let e c = c == ord8 'e' || c == ord8 'E'
   beforeE <- snapshot
   power <- catchOrBind (charAscii e) (pure 0) $ \_ -> do
@@ -257,7 +261,7 @@ floaty f = runP $ do
                       (T.foldl' (\n d -> n * 10 + digitToInt d) 0 ds)
   let n = if fracDigits == 0 && power == 0
           then fromInteger real
-          else f whole fraction power
+          else f real fraction power
   return $! if sw == ord8 '+'
             then n
             else -n

@@ -61,17 +61,10 @@ decimal :: Integral a => Reader a
 {-# SPECIALIZE decimal :: Reader Word16 #-}
 {-# SPECIALIZE decimal :: Reader Word32 #-}
 {-# SPECIALIZE decimal :: Reader Word64 #-}
-decimal = decimalWith const
-
--- Keep the digit count when parsing the parts of a floating-point number.
-decimalWith :: Integral a => (a -> Int -> b) -> Reader b
-{-# INLINE decimalWith #-}
-decimalWith f txt
+decimal txt
     | T.null h  = Left "input does not start with a digit"
-    | otherwise = Right (f n (TU.lengthWord8 h), t)
-  where
-    (# h, t #) = spanAscii_ (\w -> w - ord8 '0' < 10) txt
-    n = integer base10 (fromIntegral . digitToInt) h
+    | otherwise = Right (integer base10 (fromIntegral . digitToInt) h, t)
+  where (# h,t #)  = spanAscii_ (\w -> w - ord8 '0' < 10) txt
 
 -- | Read a hexadecimal integer, consisting of an optional leading
 -- @\"0x\"@ followed by at least one hexadecimal digit. Input is
@@ -180,7 +173,7 @@ signed f = runP (signa (P f))
 -- >rational "1e9223372036854775808" == Left "exponent out of range"
 rational :: Fractional a => Reader a
 {-# SPECIALIZE rational :: Reader Double #-}
-rational = floaty $ \(T real _) (T frac fracDigits) power ->
+rational = floaty $ \real (T frac fracDigits) power ->
   -- We must be careful to prevent DDoS attacks: if the return type is 'Double',
   -- a client rightfully expects 'rational' to operate within bounded memory.
   -- Thus if power is small, we can compute fraction with full precision and divide.
@@ -220,7 +213,9 @@ sign :: Parser Word8
 sign = perhaps (ord8 '+') $ charAscii (\c -> c == ord8 '-' || c == ord8 '+')
 
 asciiDigits :: Parser Text
-asciiDigits = P $ \txt -> let (# h, t #) = spanAscii_ (\w -> w - ord8 '0' < 10) txt in Right (h, t)
+{-# INLINE asciiDigits #-}
+asciiDigits = P $ \txt -> case spanAscii_ (\w -> w - ord8 '0' < 10) txt of
+  (# h, t #) -> Right (h, t)
 
 charAscii :: (Word8 -> Bool) -> Parser Word8
 charAscii p = P $ \(Text arr off len) -> let c = A.unsafeIndex arr off in
@@ -228,14 +223,19 @@ charAscii p = P $ \(Text arr off len) -> let c = A.unsafeIndex arr off in
   then Right (c, Text arr (off + 1) (len - 1))
   else Left "character does not match"
 
-floaty :: Fractional a => (T -> T -> Int -> a) -> Reader a
+floaty :: Fractional a => (Integer -> T -> Int -> a) -> Reader a
 {-# INLINE floaty #-}
 floaty f = runP $ do
   sw <- sign
-  whole@(T real _) <- P (decimalWith T)
+  real <- P decimal
   fraction@(T _ fracDigits) <- perhaps (T 0 0) $ do
     _ <- charAscii (== ord8 '.')
-    P (decimalWith T)
+    ds <- asciiDigits
+    let len = TU.lengthWord8 ds
+        n = integer base10 (fromIntegral . digitToInt) ds
+    if len == 0
+      then err "input does not start with a digit"
+      else pure (T n len)
   let e c = c == ord8 'e' || c == ord8 'E'
   beforeE <- snapshot
   power <- catchOrBind (charAscii e) (pure 0) $ \_ -> do
@@ -249,7 +249,7 @@ floaty f = runP $ do
                       (T.foldl' (\n d -> n * 10 + digitToInt d) 0 ds)
   let n = if fracDigits == 0 && power == 0
           then fromInteger real
-          else f whole fraction power
+          else f real fraction power
   return $! if sw == ord8 '+'
             then n
             else -n
