@@ -49,7 +49,7 @@ type Parser a = IParser Text a
 -- attempt to detect overflow, so a sufficiently long input may give
 -- incorrect results.  If you are worried about overflow, use
 -- 'Integer' for your result type.
-decimal :: Integral a => Reader a
+decimal :: Num a => Reader a
 {-# SPECIALIZE decimal :: Reader Int #-}
 {-# SPECIALIZE decimal :: Reader Int8 #-}
 {-# SPECIALIZE decimal :: Reader Int16 #-}
@@ -78,7 +78,7 @@ decimal txt
 -- attempt to detect overflow, so a sufficiently long input may give
 -- incorrect results.  If you are worried about overflow, use
 -- 'Integer' for your result type.
-hexadecimal :: Integral a => Reader a
+hexadecimal :: Num a => Reader a
 {-# SPECIALIZE hexadecimal :: Reader Int #-}
 {-# SPECIALIZE hexadecimal :: Reader Int8 #-}
 {-# SPECIALIZE hexadecimal :: Reader Int16 #-}
@@ -95,7 +95,7 @@ hexadecimal txt
     | otherwise              = hex txt
  where (h,t) = T.splitAt 2 txt
 
-hex :: Integral a => Reader a
+hex :: Num a => Reader a
 {-# SPECIALIZE hex :: Reader Int #-}
 {-# SPECIALIZE hex :: Reader Int8 #-}
 {-# SPECIALIZE hex :: Reader Int16 #-}
@@ -117,7 +117,7 @@ hex txt
 -- The input text must only contain ASCII digits, to be read by the @Char -> Word@ function
 -- which will be either 'hexDigitToInt' (hexadecimal) or 'digitToInt' (decimal only).
 -- It may be arbitrarily long.
-integer :: Integral a => Base -> (Char -> Word) -> Text -> a
+integer :: Num a => Base -> (Char -> Word) -> Text -> a
 integer (Base { base, maxWord, maxDigits }) digit t0
   | TU.lengthWord8 t0 <= maxDigits = fromIntegral (word base digit t0)
   | otherwise = scanWords [word' (TU.takeWord8 mswSize t0)] (TU.dropWord8 mswSize t0)
@@ -213,9 +213,7 @@ sign :: Parser Word8
 sign = perhaps (ord8 '+') $ charAscii (\c -> c == ord8 '-' || c == ord8 '+')
 
 asciiDigits :: Parser Text
-{-# INLINE asciiDigits #-}
-asciiDigits = P $ \txt -> case spanAscii_ (\w -> w - ord8 '0' < 10) txt of
-  (# h, t #) -> Right (h, t)
+asciiDigits = P $ \txt -> let (# h, t #) = spanAscii_ (\w -> w - ord8 '0' < 10) txt in Right (h, t)
 
 charAscii :: (Word8 -> Bool) -> Parser Word8
 charAscii p = P $ \(Text arr off len) -> let c = A.unsafeIndex arr off in
