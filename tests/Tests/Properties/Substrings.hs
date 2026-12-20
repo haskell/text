@@ -150,6 +150,12 @@ t_break (applyFun -> p)
                   = L.break p     `eqP` (unpack2 . T.break p)
 tl_break (applyFun -> p)
                   = L.break p     `eqP` (unpack2 . TL.break p)
+t_breakEnd (applyFun -> p) t =
+    let (m,k) = T.breakEnd p t
+    in m <> k == t && T.all (not . p) k && all (p . snd) (T.unsnoc m)
+tl_breakEnd (applyFun -> p) t =
+    let (m,k) = TL.breakEnd p t
+    in m <> k == t && TL.all (not . p) k && all (p . snd) (TL.unsnoc m)
 t_group           = L.group       `eqP` (map unpackS . T.group)
 tl_group          = L.group       `eqP` (map unpackS . TL.group)
 t_groupBy (applyFun2 -> p)
@@ -360,6 +366,8 @@ testSubstrings =
       testProperty "tl_breakOnEnd_end" tl_breakOnEnd_end,
       testProperty "t_break" t_break,
       testProperty "tl_break" tl_break,
+      testProperty "t_breakEnd" t_breakEnd,
+      testProperty "tl_breakEnd" tl_breakEnd,
       testProperty "t_group" t_group,
       testProperty "tl_group" tl_group,
       testProperty "t_groupBy" t_groupBy,
