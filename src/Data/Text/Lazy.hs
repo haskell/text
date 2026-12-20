@@ -163,6 +163,7 @@ module Data.Text.Lazy
     , breakOn
     , breakOnEnd
     , break
+    , breakEnd
     , group
     , groupBy
     , inits
@@ -1476,6 +1477,12 @@ break p t0 = break' t0
 "TEXT break (`eqChar` c) -> breakOn (singleton c)" forall c.
     break (`eqChar` c) = breakOn (singleton c)
   #-}
+
+-- | 'breakEnd' is like 'spanEnd', but the suffix returned is over characters
+-- that fail the given predicate.
+breakEnd :: (Char -> Bool) -> Text -> (Text, Text)
+breakEnd p = spanEnd (not . p)
+{-# INLINE [1] breakEnd #-}
 
 -- | /O(n)/ 'span', applied to a predicate @p@ and text @t@, returns
 -- a pair whose first element is the longest prefix (possibly empty)

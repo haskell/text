@@ -158,6 +158,7 @@ module Data.Text
     , breakOn
     , breakOnEnd
     , break
+    , breakEnd
     , span
     , spanM
     , spanEnd
@@ -1688,6 +1689,12 @@ break p = span (not . p)
 -- @since 2.1.5
 spanEnd :: (Char -> Bool) -> Text -> (Text, Text)
 spanEnd = coerce (spanEndM :: (Char -> Identity Bool) -> Text -> Identity (Text, Text))
+
+-- | 'breakEnd' is like 'spanEnd', but the suffix returned is over characters
+-- that fail the given predicate.
+breakEnd :: (Char -> Bool) -> Text -> (Text, Text)
+breakEnd p = spanEnd (not . p)
+{-# INLINE [1] breakEnd #-}
 
 -- | /O(length of prefix)/ 'spanM', applied to a monadic predicate @p@,
 -- a text @t@, returns a pair @(t1, t2)@ where @t1@ is the longest prefix of
