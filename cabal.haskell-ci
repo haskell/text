@@ -1,3 +1,5 @@
 docspec: True
 docspec-options: --timeout 2
 haddock: >=8.6
+installed: -bytestring -binary -unix -filepath -directory
+error-unused-packages: False
