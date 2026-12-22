@@ -278,4 +278,4 @@ spanAscii_ p = loop
     loop (Chunk t ts) = let (# t', t''@(T.Text _ _ len) #) = T.spanAscii_ p t in
       if len == 0
       then let (# ts', ts'' #) = loop ts in (# Chunk t ts', ts'' #)
-      else (# Chunk t' Empty, Chunk t'' ts #)
+      else (# T.fromStrict t', Chunk t'' ts #)

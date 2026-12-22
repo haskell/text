@@ -125,13 +125,22 @@ testRead =
     testProperty "t_hexadecimal_integer" t_hexadecimal_integer,
     testProperty "tl_hexadecimal_integer" tl_hexadecimal_integer,
 
+    testProperty "tl_decimal without digits" $
+      (TL.decimal :: TL.Reader Int) "!" === Left "input does not start with a digit",
+    testProperty "tl_hexadecimal without digits after 0x" $
+      (TL.hexadecimal :: TL.Reader Int) "0xG" === Left "input does not start with a hexadecimal digit",
+
     testProperty "t_double" $ t_read_double 1e-13,
     testProperty "tl_double" $ tl_read_double 1e-13,
+    testProperty "tl_double incomplete exponent" $
+      TL.double (TL.fromChunks ["3.5", "e", "+", "!"]) === Right (3.5, "e+!"),
 
     testProperty "t_rational" t_read_rational,
     testProperty "t_rational 1.3e-2" (t_read_rational 1.3e-2),
     testProperty "tl_rational" tl_read_rational,
     testProperty "tl_rational 9e-3" (tl_read_rational 9e-3),
+    testProperty "tl_rational incomplete fraction" $
+      TL.rational "3.foo" === Right (3 :: Double, ".foo"),
     testProperty "t_rational_exponent" t_read_rational_exponent,
     testProperty "tl_rational_exponent" tl_read_rational_exponent,
 
