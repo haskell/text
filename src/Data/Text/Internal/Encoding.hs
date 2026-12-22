@@ -259,7 +259,7 @@ validateUtf8ChunkFrom ofs bs k
     len = B.length bs - ofs
     isBoundary n p = len >= n && p (B.index bs (ofs + len - n))
     guessUtf8Boundary
-      | isBoundary 1 (<= 0x80) = len      -- last char is ASCII (common short-circuit)
+      | isBoundary 1 (< 0x80)  = len      -- last char is ASCII (common short-circuit)
       | isBoundary 1 (0xc2 <=) = len - 1  -- last char starts a two-(or more-)byte code point
       | isBoundary 2 (0xe0 <=) = len - 2  -- pre-last char starts a three-or-four-byte code point
       | isBoundary 3 (0xf0 <=) = len - 3  -- third to last char starts a four-byte code point
