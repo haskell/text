@@ -1,3 +1,9 @@
+### Unreleased
+
+Performance improvements
+
+* [Define `Read Text` with `readPrec`, so reading `Text` no longer keeps the rest of the input alive](https://github.com/haskell/text/pull/727)
+
 ### 2.1.5 - 2026-11-28
 
 * [Update case mappings to Unicode 18.0](https://github.com/haskell/text/pull/708)
