@@ -1,3 +1,5 @@
+{-# LANGUAGE CPP #-}
+
 -- |
 -- Module      : Data.Text.Internal.Read
 -- Copyright   : (c) 2014 Bryan O'Sullivan
@@ -13,6 +15,8 @@ module Data.Text.Internal.Read
       IReader
     , IParser(..)
     , T(..)
+    , decimalToDouble
+    , fromDecimalInteger
     , digitToInt
     , hexDigitToInt
     , maxExponentDigits
@@ -26,8 +30,10 @@ module Data.Text.Internal.Read
 import Control.Applicative as App (Applicative(..))
 import Control.Arrow (first)
 import Control.Monad (ap)
-import Data.Bits (finiteBitSize)
+import Data.Bits (finiteBitSize, shiftR)
 import Data.Char (ord)
+import Data.Int (Int64)
+import Data.Ratio ((%))
 
 type IReader t a = t -> Either String (a,t)
 
@@ -58,7 +64,43 @@ instance Monad (IParser t) where
 -- But given the code compiles fine with a post-MFP GHC 8.6+ we don't need
 -- one just yet.
 
+-- A sequence of decimal digits, with its length including leading zeros.
 data T = T !Integer !Int
+
+-- Before GHC 9.2, 'fromInteger' can truncate large integers when converting
+-- to 'Double'. Use 'fromRational' for values outside the exact range.
+fromDecimalInteger :: Fractional a => Integer -> a
+{-# INLINE fromDecimalInteger #-}
+#if !MIN_VERSION_base(4,16,0)
+fromDecimalInteger n | n > 2 ^ (53 :: Int) = fromRational (n % 1)
+#endif
+fromDecimalInteger n = fromInteger n
+
+-- | Convert the unsigned whole and fractional parts and the signed exponent.
+decimalToDouble :: Integer -> T -> Int -> Double
+decimalToDouble real (T frac fracDigits) power
+  | real == 0 && frac == 0 = 0
+  -- Avoid building a huge denominator for e.g. 1e-100000000. If the
+  -- whole part is below 2^k, the mantissa is below 10^k, so scaling
+  -- by 10^(-324-k) rounds to zero. Otherwise k is bounded by its bit size.
+  | power <= -324 && real `shiftR` (-324 - power) == 0 = 0
+  | e > 308 = 1 / 0
+  -- Clinger's fast path. Powers through 10^22 are exact since 5^22 fits
+  -- in 53 bits. The parts are nonnegative, so if m is below 2^53 then
+  -- every intermediate integer was exact too. Use a strict comparison
+  -- because 2^53 + 1 rounds down to 2^53.
+  | -22 <= e && e <= 22 && fracDigits <= 22 && m < 2 ^ (53 :: Int) =
+      if e < 0 then m / 10 ^ negate e else m * 10 ^ e
+  | e == 0 = fromDecimalInteger n
+  | e < 0 = fromRational (n % 10 ^ negate e)
+  | otherwise = fromDecimalInteger (n * 10 ^ e)
+  where
+    m = fromInteger real * 10 ^ fracDigits + fromInteger frac
+    n | fracDigits == 0 = real
+      | real == 0 = frac
+      | otherwise = real * 10 ^ fracDigits + frac
+    -- Subtracting the fractional digit count can overflow a 32-bit Int.
+    e = fromIntegral power - fromIntegral fracDigits :: Int64
 
 -- | The number of digits that always fit in an 'Int'. An exponent with more
 -- significant digits is out of range.

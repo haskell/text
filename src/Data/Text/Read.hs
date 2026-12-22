@@ -173,13 +173,14 @@ signed f = runP (signa (P f))
 -- >rational "1e9223372036854775808" == Left "exponent out of range"
 rational :: Fractional a => Reader a
 {-# SPECIALIZE rational :: Reader Double #-}
-rational = floaty $ \real frac fracDenom power ->
+rational = floaty $ \real (T frac fracDigits) power ->
   -- We must be careful to prevent DDoS attacks: if the return type is 'Double',
   -- a client rightfully expects 'rational' to operate within bounded memory.
   -- Thus if power is small, we can compute fraction with full precision and divide.
   -- Otherwise divide first, apply fromRational and scale last:
   -- the small loss of precision for Double does not matter much because the result is
   -- likely infinity or zero anyway.
+  let fracDenom = 10 ^ fracDigits in
   if - 1000 < power && power < 1000
   then let n = real * fracDenom + frac
        in fromRational $ if power >= 0
@@ -187,22 +188,15 @@ rational = floaty $ \real frac fracDenom power ->
                          else n % (fracDenom * 10 ^ negate power)
   else fromRational (real % 1 + frac % fracDenom) * (10 ^^ power)
 
--- | Read a rational number.
+-- | Read a decimal number as a 'Double'.
 --
 -- The syntax accepted by this function is the same as for 'rational'.
 --
--- /Note/: This function is almost ten times faster than 'rational',
--- but is slightly less accurate.
---
--- The 'Double' type supports about 16 decimal places of accuracy.
--- For 94.2% of numbers, this function and 'rational' give identical
--- results, but for the remaining 5.8%, this function loses precision
--- around the 15th decimal place.  For 0.001% of numbers, this
--- function will lose precision at the 13th or 14th decimal place.
+-- When the significand and the power of ten can be represented exactly
+-- as 'Double's, a single multiplication or division suffices. Otherwise
+-- the conversion uses integer arithmetic to avoid intermediate rounding.
 double :: Reader Double
-double = floaty $ \real frac fracDenom power ->
-                   (fromInteger real +
-                   fromInteger frac / fromInteger fracDenom) * (10 ^^ power)
+double = floaty decimalToDouble
 
 signa :: Num a => Parser a -> Parser a
 {-# SPECIALIZE signa :: Parser Int -> Parser Int #-}
@@ -227,16 +221,19 @@ charAscii p = P $ \(Text arr off len) -> let c = A.unsafeIndex arr off in
   then Right (c, Text arr (off + 1) (len - 1))
   else Left "character does not match"
 
-floaty :: Fractional a => (Integer -> Integer -> Integer -> Int -> a) -> Reader a
+floaty :: Fractional a => (Integer -> T -> Int -> a) -> Reader a
 {-# INLINE floaty #-}
 floaty f = runP $ do
   sw <- sign
   real <- P decimal
-  T fraction fracDigits <- perhaps (T 0 0) $ do
+  fraction@(T _ fracDigits) <- perhaps (T 0 0) $ do
     _ <- charAscii (== ord8 '.')
-    digits <- P $ \t -> Right (let (# hd, _ #) = spanAscii_ (\w -> w - ord8 '0' < 10) t in T.length hd, t)
-    n <- P decimal
-    return $ T n digits
+    ds <- asciiDigits
+    let len = TU.lengthWord8 ds
+        n = integer base10 (fromIntegral . digitToInt) ds
+    if len == 0
+      then err "input does not start with a digit"
+      else pure (T n len)
   let e c = c == ord8 'e' || c == ord8 'E'
   beforeE <- snapshot
   power <- catchOrBind (charAscii e) (pure 0) $ \_ -> do
@@ -249,8 +246,8 @@ floaty f = runP $ do
         else pure $ (if esw == ord8 '+' then id else negate)
                       (T.foldl' (\n d -> n * 10 + digitToInt d) 0 ds)
   let n = if fracDigits == 0 && power == 0
-          then fromInteger real
-          else f real fraction (10 ^ fracDigits) power
+          then fromDecimalInteger real
+          else f real fraction power
   return $! if sw == ord8 '+'
             then n
             else -n

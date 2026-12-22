@@ -59,11 +59,9 @@ t_read_rational n s =
     t = T.dropWhile isFloaty s
     n'' = read (show n) :: Double
 
-t_read_double :: Double -> Double -> T.Text -> Property
-t_read_double tol n s =
-  case T.double (T.pack (show n) `T.append` t) of
-    Left err       -> counterexample err $ property False
-    Right (n', t') -> t === t' .&&. property (abs (n - n') <= tol)
+t_read_double :: Double -> T.Text -> Property
+t_read_double n s =
+  T.double (T.pack (show n) `T.append` t) === Right (n, t)
   where
     t = T.dropWhile isFloaty s
 
@@ -76,24 +74,47 @@ tl_read_rational n s =
     t = TL.dropWhile isFloaty s
     n'' = read (show n) :: Double
 
-tl_read_double :: Double -> Double -> TL.Text -> Property
-tl_read_double tol n s =
-  case TL.rational (TL.pack (show n) `TL.append` t) of
-    Left err       -> counterexample err $ property False
-    Right (n', t') -> t === t' .&&. property (abs (n - n') <= tol)
+tl_read_double :: Double -> TL.Text -> Property
+tl_read_double n s =
+  TL.double (TL.pack (show n) `TL.append` t) === Right (n, t)
   where
     t = TL.dropWhile isFloaty s
 
--- | Numbers without a fractional part, such as @123e-310@, which 'show' never produces.
-t_read_rational_exponent :: Integer -> Int -> Property
-t_read_rational_exponent m e =
-  T.rational (T.pack s) === Right (read s :: Double, mempty)
-  where s = show m ++ "e" ++ show (e `mod` 800 - 400)
+-- Check both sides of the fast path and the limits of the Double range.
+double_rounding :: Property
+double_rounding = once $ conjoin
+  [ counterexample s $
+      T.double (T.pack s `T.append` "!") === Right (n, "!") .&&.
+      TL.double (TL.fromChunks (map T.singleton s) `TL.append` "!") === Right (n, "!")
+  | s <- [ "0.22205470678050224", "0.22205470678050226"
+         , "900719925474099.1", "900719925474099.3"
+         , "9007199254740992e-22", "9007199254740993e-22"
+         , "18446744073709551615", "1844674407370955161.5e1"
+         , "1e22", "1e23", "12.34e-20", "6e-23", "-1.3e-2"
+         , "1e-325", "25e-325", "5e-324", "1000e-310"
+         , "17976931348623157e292", "0e400"
+         , "1" ++ replicate 1000 '0' ++ "e-1000"
+         , "0." ++ replicate 999 '0' ++ "1e1000"
+         ]
+  , let n = read s :: Double
+  ]
 
-tl_read_rational_exponent :: Integer -> Int -> Property
-tl_read_rational_exponent m e =
-  TL.rational (TL.pack s) === Right (read s :: Double, mempty)
-  where s = show m ++ "e" ++ show (e `mod` 800 - 400)
+-- | Numbers without a fractional part, such as @123e-310@, which 'show' never produces.
+t_read_exponent :: Integer -> Int -> Property
+t_read_exponent m e =
+  T.rational t === expected .&&. T.double t === expected
+  where
+    s = show m ++ "e" ++ show (e `mod` 800 - 400)
+    t = T.pack s
+    expected = Right (read s :: Double, mempty)
+
+tl_read_exponent :: Integer -> Int -> Property
+tl_read_exponent m e =
+  TL.rational t === expected .&&. TL.double t === expected
+  where
+    s = show m ++ "e" ++ show (e `mod` 800 - 400)
+    t = TL.pack s
+    expected = Right (read s :: Double, mempty)
 
 -- | The number of exponent digits that always fit in an 'Int'.
 exponentDigits :: Int
@@ -125,15 +146,19 @@ testRead =
     testProperty "t_hexadecimal_integer" t_hexadecimal_integer,
     testProperty "tl_hexadecimal_integer" tl_hexadecimal_integer,
 
-    testProperty "t_double" $ t_read_double 1e-13,
-    testProperty "tl_double" $ tl_read_double 1e-13,
+    testProperty "t_double" t_read_double,
+    testProperty "tl_double" tl_read_double,
+    testProperty "double rounding" double_rounding,
+    testProperty "double incomplete fraction" $
+      T.double "3.e4" === Right (3, ".e4") .&&.
+      TL.double (TL.fromChunks ["3.", "e4"]) === Right (3, ".e4"),
 
     testProperty "t_rational" t_read_rational,
     testProperty "t_rational 1.3e-2" (t_read_rational 1.3e-2),
     testProperty "tl_rational" tl_read_rational,
     testProperty "tl_rational 9e-3" (tl_read_rational 9e-3),
-    testProperty "t_rational_exponent" t_read_rational_exponent,
-    testProperty "tl_rational_exponent" tl_read_rational_exponent,
+    testProperty "t_read_exponent" t_read_exponent,
+    testProperty "tl_read_exponent" tl_read_exponent,
 
     localOption (mkTimeout 100000) $ testGroup "DDoS attacks" [
       testProperty "t_double large positive exponent" $
