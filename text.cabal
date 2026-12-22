@@ -226,7 +226,8 @@ library
     array            >= 0.3 && < 0.6,
     base             >= 4.11 && < 5,
     binary           >= 0.8.3 && < 0.9,
-    bytestring       >= 0.10.4 && < 0.13,
+    -- Data.ByteString.isValidUtf8 is buggy before bytestring-0.11.5.3 / bytestring-0.12.1.0.
+    bytestring       >= 0.11.5.3 && < 0.12 || >= 0.12.1.0 && < 0.13,
     deepseq          >= 1.1 && < 1.6,
     ghc-prim         >= 0.2 && < 0.15,
 
