@@ -285,11 +285,10 @@ stripSuffix p t = reverse `fmap` L.stripPrefix (reverse p) (reverse t)
 t_stripSuffix s      = (fmap packS . stripSuffix s) `eqP` T.stripSuffix (packS s)
 tl_stripSuffix s     = (fmap packS . stripSuffix s) `eqP` TL.stripSuffix (packS s)
 
-commonPrefixes a0@(_:_) b0@(_:_) = Just (go a0 b0 [])
+commonPrefixes a0 b0 = case go a0 b0 [] of ([],_,_) -> Nothing; r -> Just r
     where go (a:as) (b:bs) ps
               | a == b = go as bs (a:ps)
           go as bs ps  = (reverse ps,as,bs)
-commonPrefixes _ _ = Nothing
 
 t_commonPrefixes a b (NonEmpty p)
     = commonPrefixes pa pb ===
@@ -304,6 +303,11 @@ tl_commonPrefixes a b (NonEmpty p)
   where repack (x,y,z) = (unpackS x,unpackS y,unpackS z)
         pa = p ++ a
         pb = p ++ b
+
+tl_commonPrefixes_any a b
+    = commonPrefixes a b ===
+      repack `fmap` TL.commonPrefixes (packS a) (packS b)
+  where repack (x,y,z) = (unpackS x,unpackS y,unpackS z)
 
 testSubstrings :: TestTree
 testSubstrings =
@@ -440,7 +444,8 @@ testSubstrings =
         testProperty "t_stripSuffix" t_stripSuffix,
         testProperty "tl_stripSuffix" tl_stripSuffix,
         testProperty "t_commonPrefixes" t_commonPrefixes,
-        testProperty "tl_commonPrefixes" tl_commonPrefixes
+        testProperty "tl_commonPrefixes" tl_commonPrefixes,
+        testProperty "tl_commonPrefixes_any" tl_commonPrefixes_any
       ]
     ]
   ]
