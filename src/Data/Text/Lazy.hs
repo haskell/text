@@ -1887,7 +1887,9 @@ stripPrefix p t
 commonPrefixes :: Text -> Text -> Maybe (Text,Text,Text)
 commonPrefixes Empty _ = Nothing
 commonPrefixes _ Empty = Nothing
-commonPrefixes a0 b0   = Just (go a0 b0 [])
+commonPrefixes a0 b0   = case go a0 b0 [] of
+    (Empty,_,_) -> Nothing
+    r           -> Just r
   where
     go t0@(Chunk x xs) t1@(Chunk y ys) ps
         = case T.commonPrefixes x y of
