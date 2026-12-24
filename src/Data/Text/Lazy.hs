@@ -1100,9 +1100,10 @@ replicate n
 replicateChunk :: Int64 -> T.Text -> Text
 replicateChunk !n !t@(T.Text _ _ len)
   | n <= 0 = Empty
-  | otherwise = Chunk headChunk $ P.foldr Chunk Empty (L.genericReplicate q normalChunk)
+  | otherwise = chunk headChunk $ P.foldr Chunk Empty (L.genericReplicate q normalChunk)
   where
-    perChunk = defaultChunkSize `quot` len
+    -- At least one copy per chunk, even if @t@ exceeds defaultChunkSize
+    perChunk = P.max 1 (defaultChunkSize `quot` len)
     normalChunk = T.replicate perChunk t
     (q, r) = n `P.quotRem` intToInt64 perChunk
     headChunk = T.replicate (int64ToInt r) t

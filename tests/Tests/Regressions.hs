@@ -28,6 +28,7 @@ import qualified Data.Text.Array as TA
 import qualified Data.Text.Encoding as TE
 import qualified Data.Text.Encoding.Error as E
 import qualified Data.Text.Internal as T
+import Data.Text.Internal.Lazy (defaultChunkSize)
 import qualified Data.Text.Internal.Lazy.Encoding.Fusion as E
 import qualified Data.Text.Internal.Lazy.Fusion as LF
 import qualified Data.Text.IO as T
@@ -260,6 +261,19 @@ readBig name base repl rd = F.testCase name $ do
   assertEqual ("Read a large base-" ++ show base ++ " number in reasonable time")
     (Abbrev (Right (toInteger base ^ n - 1, ""))) (Abbrev (rd s))
 
+-- Lazy replicate divided by zero on a chunk longer than defaultChunkSize,
+-- and returned an empty first chunk when there was no remainder.
+lazy_replicate_chunks :: IO ()
+lazy_replicate_chunks = do
+  check 1 (T.replicate 40000 "a")
+  check 3 (T.replicate 40000 "a")
+  check (fromIntegral defaultChunkSize) "a"
+  where
+    check n t = do
+      let chunks = LT.toChunks (LT.replicate n (LT.fromStrict t))
+      assertBool "empty chunk" (not (any T.null chunks))
+      assertEqual "length" (fromIntegral n * T.length t) (sum (map T.length chunks))
+
 -- | Abbreviate too long Show outputs
 newtype Abbrev a = Abbrev a deriving Eq
 
@@ -282,6 +296,7 @@ tests = F.testGroup "Regressions"
     , F.testCase "lazy_encode_crash" lazy_encode_crash
     , F.testCase "mapAccumL_resize" mapAccumL_resize
     , F.testCase "replicate_crash" replicate_crash
+    , F.testCase "lazy_replicate_chunks" lazy_replicate_chunks
     , F.testCase "utf8_decode_unsafe" utf8_decode_unsafe
     , F.testCase "t197" t197
     , F.testCase "t221" t221
