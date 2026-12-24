@@ -178,15 +178,29 @@ t525 = do
     LE.decodeUtf32BEWith E.lenientDecode "\0" @?= "\65533"
     LE.decodeUtf32LEWith E.lenientDecode "\0" @?= "\65533"
 
--- Stream decoders skip one invalid byte at a time
+-- Stream decoders skip one invalid code unit at a time:
+-- one byte in UTF-8, two bytes in UTF-16 and four bytes in UTF-32.
 t528 :: IO ()
 t528 = do
     let decodeUtf8With onErr bs = LF.unstream (E.streamUtf8 onErr bs)
     decodeUtf8With E.lenientDecode "\xC0\xF0\x90\x80\x80" @?= "\65533\65536"
-    LE.decodeUtf16BEWith E.lenientDecode "\xD8\xD8\x00\xDC\x00" @?= "\65533\65536"
-    LE.decodeUtf16LEWith E.lenientDecode "\xD8\xD8\x00\xD8\x00\xDC" @?= "\65533\65533\65536"
-    LE.decodeUtf32BEWith E.lenientDecode "\xFF\x00\x00\x00\x00" @?= "\65533\0"
-    LE.decodeUtf32LEWith E.lenientDecode "\x00\x00\xFF\x00\x00" @?= "\65533\65280"
+    LE.decodeUtf16BEWith E.lenientDecode "\xD8\xD8\x00\xDC\x00" @?= "\65533\220\65533"
+    LE.decodeUtf16LEWith E.lenientDecode "\xD8\xD8\x00\xD8\x00\xDC" @?= "\65533\65536"
+    LE.decodeUtf32BEWith E.lenientDecode "\xFF\x00\x00\x00\x00" @?= "\65533\65533"
+    LE.decodeUtf32LEWith E.lenientDecode "\x00\x00\xFF\x00\x00" @?= "\65533\65533"
+
+-- An unpaired surrogate in UTF-16, or an invalid code unit in UTF-32,
+-- is replaced on its own, and decoding goes on with the next code unit.
+t_utf16_utf32_recovery :: IO ()
+t_utf16_utf32_recovery = do
+    TE.decodeUtf16LEWith E.lenientDecode "\x00\xD8\x61\x00\x62\x00" @?= "\65533ab"
+    TE.decodeUtf16BEWith E.lenientDecode "\xDC\x00\x00\x61" @?= "\65533a"
+    TE.decodeUtf32BEWith E.lenientDecode "\x00\x00\xD8\x00\x00\x00\x00\x61" @?= "\65533a"
+    TE.decodeUtf32LEWith E.lenientDecode "\x00\x00\x11\x00\x61\x00\x00\x00" @?= "\65533a"
+    LE.decodeUtf16LEWith E.lenientDecode (LB.fromChunks ["\x00", "\xD8\x61", "\x00\x62\x00"]) @?= "\65533ab"
+    LE.decodeUtf16BEWith E.lenientDecode (LB.fromChunks ["\xDC", "\x00\x00", "\x61"]) @?= "\65533a"
+    LE.decodeUtf32BEWith E.lenientDecode (LB.fromChunks ["\x00\x00\xD8", "\x00\x00\x00\x00\x61"]) @?= "\65533a"
+    LE.decodeUtf32LEWith E.lenientDecode (LB.fromChunks ["\x00\x00\x11\x00\x61", "\x00\x00\x00"]) @?= "\65533a"
 
 t529 :: IO ()
 t529 = do
@@ -292,6 +306,7 @@ tests = F.testGroup "Regressions"
     , F.testCase "t330" t330
     , F.testCase "t525" t525
     , F.testCase "t528" t528
+    , F.testCase "t_utf16_utf32_recovery" t_utf16_utf32_recovery
     , F.testCase "t529" t529
     , F.testCase "t559" t559
     , F.testCase "t633" t633
