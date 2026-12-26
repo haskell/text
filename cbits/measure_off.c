@@ -51,6 +51,15 @@ bool has_avx512_vl_bw() {
   const bool has_avx512_bw = ebx & (1 << 30);
   const bool has_avx512_vl = ebx & (1 << 31);
   // printf("cpuid=%d=cpuid\n", has_avx512_bw && has_avx512_vl);
+#ifndef __APPLE__
+  if (!(has_avx512_bw && has_avx512_vl)) return false;
+  __get_cpuid(1, &eax, &ebx, &ecx, &edx);
+  const bool has_osxsave = ecx & (1 << 27);
+  if (!has_osxsave) return false;
+  __asm__ __volatile__ ("xgetbv" : "=a" (eax), "=d" (edx) : "c" (0));
+  const bool avx512_os_enabled = (eax & 0xE6) == 0xE6;
+  if (!avx512_os_enabled) return false;
+#endif
   return has_avx512_bw && has_avx512_vl;
 #else
   return false;
