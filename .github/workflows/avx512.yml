@@ -1,0 +1,62 @@
+name: avx512
+on:
+  - push
+  - pull_request
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  avx512:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+    - uses: actions/checkout@v7
+    - name: Install QEMU
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y qemu-system-x86
+    - name: Build initramfs
+      run: |
+        cat > init.c <<'EOF'
+        #include <stdbool.h>
+        #include <stdint.h>
+        #include <stdio.h>
+        #include <string.h>
+        #include <sys/reboot.h>
+        #include <sys/wait.h>
+        #include <unistd.h>
+
+        bool has_avx512_vl_bw(void);
+        ssize_t _hs_text_measure_off(const uint8_t *src, size_t off, size_t len, size_t cnt);
+
+        int main(void) {
+          if (fork() == 0) {
+            printf("has_avx512_vl_bw: %d\n", has_avx512_vl_bw());
+            uint8_t src[4096];
+            for (size_t i = 0; i < sizeof src; i += 2) memcpy(src + i, "é", 2);
+            return _hs_text_measure_off(src, 0, sizeof src, 1000) != 2000;
+          }
+          int status;
+          wait(&status);
+          printf("measure_off: %s\n", status == 0 ? "ok" : WIFSIGNALED(status) ? strsignal(WTERMSIG(status)) : "wrong result");
+          reboot(RB_POWER_OFF);
+        }
+        EOF
+        gcc -O2 -static -o init init.c cbits/measure_off.c
+        echo init | cpio -o -H newc > initramfs
+    - name: Test
+      run: |
+        boot() {
+          sudo qemu-system-x86_64 -enable-kvm -cpu host -m 512 -nographic -no-reboot \
+            -kernel /boot/vmlinuz-$(uname -r) -initrd initramfs \
+            -append "console=ttyS0 panic=-1 quiet $1" | tee boot.log
+          grep -q 'measure_off: ok' boot.log
+        }
+        boot
+        if ! grep -q 'has_avx512_vl_bw: 1' boot.log; then
+          echo "::notice::Skipped: the runner's CPU has no AVX-512"
+          exit 0
+        fi
+        boot clearcpuid=avx512f
