@@ -258,7 +258,7 @@ import qualified Data.Text.Internal.Fusion.Common as S
 import Data.Text.Encoding (decodeUtf8', encodeUtf8Builder)
 import Data.Text.Internal.Fusion (stream, unstream)
 import Data.Text.Internal.Private (span_)
-import Data.Text.Internal (Text(..), StrictText, empty, firstf, mul, safe, text, append, pack)
+import Data.Text.Internal (Text(..), StrictText, empty, mul, safe, text, append, pack)
 import Data.Text.Internal.Unsafe.Char (unsafeWrite)
 import Data.Text.Show (singleton, unpack, unpackCString#, unpackCStringAscii#)
 import GHC.Read (Read(readPrec, readListPrec), readListPrecDefault)
@@ -1445,9 +1445,26 @@ replicateChar !len !c'
 -- 'Just' @(a,b)@.  In this case, @a@ is the next 'Char' in the
 -- string, and @b@ is the seed value for further production.
 -- Performs replacement on invalid scalar values.
-unfoldr     :: (a -> Maybe (Char,a)) -> a -> Text
-unfoldr f s = unstream (S.unfoldr (firstf safe . f) s)
-{-# INLINE unfoldr #-}
+unfoldr :: forall a. (a -> Maybe (Char, a)) -> a -> Text
+unfoldr f z0 = runST $ do
+  let dstLen0 = 4
+  marr <- A.new dstLen0
+  outer marr dstLen0 0 z0
+  where
+    outer :: forall s. A.MArray s -> Int -> Int -> a -> ST s Text
+    outer !dst !dstLen = inner
+      where
+        inner !dstOff z
+          | dstOff + 4 > dstLen = do
+            let !dstLen' = dstLen P.* 2
+            dst' <- A.resizeM dst dstLen'
+            outer dst' dstLen' dstOff z
+          | otherwise = case f z of
+            Nothing -> finishUnfolding dst dstOff
+            Just (c, z') -> do
+              d <- unsafeWrite dst dstOff (safe c)
+              inner (dstOff + d) z'
+{-# INLINABLE unfoldr #-}
 
 -- | /O(n)/ Like 'unfoldr', 'unfoldrN' builds a 'Text' from a seed
 -- value. However, the length of the result should be limited by the
@@ -1455,9 +1472,28 @@ unfoldr f s = unstream (S.unfoldr (firstf safe . f) s)
 -- 'unfoldr' when the maximum length of the result is known and
 -- correct, otherwise its performance is similar to 'unfoldr'.
 -- Performs replacement on invalid scalar values.
-unfoldrN     :: Int -> (a -> Maybe (Char,a)) -> a -> Text
-unfoldrN n f s = unstream (S.unfoldrN n (firstf safe . f) s)
-{-# INLINE unfoldrN #-}
+unfoldrN :: forall a. Int -> (a -> Maybe (Char, a)) -> a -> Text
+unfoldrN sizeLimit f z0 = runST $ do
+  let dstLen = max 4 (sizeLimit P.* 4)
+  marr <- A.new dstLen
+  outer marr 0 sizeLimit z0
+  where
+    outer :: forall s. A.MArray s -> Int -> Int -> a -> ST s Text
+    outer !dst = inner
+      where
+        inner !dstOff 0 _ = finishUnfolding dst dstOff
+        inner !dstOff !charsLeft z = case f z of
+          Nothing -> finishUnfolding dst dstOff
+          Just (c, z') -> do
+            d <- unsafeWrite dst dstOff (safe c)
+            inner (dstOff + d) (charsLeft - 1) z'
+{-# INLINABLE unfoldrN #-}
+
+finishUnfolding :: forall s. A.MArray s -> Int -> ST s Text
+finishUnfolding !dst !dstOff = do
+  A.shrinkM dst dstOff
+  arr <- A.unsafeFreeze dst
+  pure $ if dstOff == 0 then mempty else Text arr 0 dstOff
 
 -- -----------------------------------------------------------------------------
 -- * Substrings
