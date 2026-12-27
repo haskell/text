@@ -290,6 +290,11 @@ readBigNumbers = F.testGroup "readBigNumbers"
     , readBig "HexLazy"       16 (LT.replicate . fromIntegral) LT.hexadecimal
     ]
 
+-- Strict intersperse should replace a surrogate separator
+intersperse_surrogate :: IO ()
+intersperse_surrogate =
+  T.unpack (T.intersperse '\xD800' "abc") @?= "a\65533b\65533c"
+
 tests :: F.TestTree
 tests = F.testGroup "Regressions"
     [ F.testCase "hGetContents_crash" hGetContents_crash
@@ -312,5 +317,6 @@ tests = F.testGroup "Regressions"
     , F.testCase "t633" t633
     , F.testCase "t648" t648
     , F.testCase "t714" t714
+    , F.testCase "intersperse_surrogate" intersperse_surrogate
     , readBigNumbers
     ]

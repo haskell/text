@@ -783,8 +783,9 @@ intercalate t = concat . L.intersperse t
 --
 -- Performs replacement on invalid scalar values.
 intersperse :: Char -> Text -> Text
-intersperse c t@(Text src o l) = if null t then empty else runST $ do
-    let !cLen = utf8Length c
+intersperse c0 t@(Text src o l) = if null t then empty else runST $ do
+    let !c = safe c0
+        !cLen = utf8Length c
         dstLen = l + length t P.* cLen
 
     dst <- A.new dstLen
