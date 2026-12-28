@@ -75,6 +75,7 @@ main = do
             , env (DecodeUtf8.initEnv (tf "russian.txt")) (DecodeUtf8.benchmark  "russian")
             , env (DecodeUtf8.initEnv (tf "japanese.txt")) (DecodeUtf8.benchmark "japanese")
             , env (DecodeUtf8.initEnv (tf "ascii.txt")) (DecodeUtf8.benchmarkASCII)
+            , DecodeUtf8.benchmarkInvalid
             ]
         , bgroup "EncodeUtf8"
             [ EncodeUtf8.benchmark "non-ASCII" "επανάληψη 竺法蘭共譯"
