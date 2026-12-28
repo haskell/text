@@ -235,6 +235,29 @@ foreign import ccall unsafe "_hs_text_is_valid_utf8" c_is_valid_utf8
 validateUtf8Chunk :: ByteString -> (Int, Maybe Utf8State)
 validateUtf8Chunk bs = validateUtf8ChunkFrom 0 bs (,)
 
+-- Whether the @n@ bytes of @bs@ from offset @i@ are valid UTF-8.
+isValidUtf8Slice :: Int -> Int -> ByteString -> Bool
+isValidUtf8Slice i n bs =
+#ifdef SIMDUTF
+  withBS (B.drop i bs) $ \ fp _ -> unsafeDupablePerformIO $
+    unsafeWithForeignPtr fp $ \ptr -> (/= 0) <$>
+      c_is_valid_utf8 ptr (fromIntegral n)
+#else
+  B.isValidUtf8 $ B.take n (B.drop i bs)
+#endif
+
+-- The start of the code point that the bytes from @ofs@ to @end@ may end in
+-- before it is complete, or @end@ if there is no such code point.
+guessUtf8Boundary :: Int -> Int -> ByteString -> Int
+guessUtf8Boundary ofs end bs
+  | isBoundary 1 (< 0x80) = end      -- last char is ASCII (common short-circuit)
+  | isBoundary 1 (0xc2 <=) = end - 1  -- last char starts a two-(or more-)byte code point
+  | isBoundary 2 (0xe0 <=) = end - 2  -- pre-last char starts a three-or-four-byte code point
+  | isBoundary 3 (0xf0 <=) = end - 3  -- third to last char starts a four-byte code point
+  | otherwise = end
+  where
+    isBoundary n p = end - n >= ofs && p (B.index bs (end - n))
+
 -- Assume bytes up to offset @ofs@ have been validated already.
 --
 -- The validator reads all of its input, also after an invalid byte.
@@ -249,27 +272,12 @@ validateUtf8ChunkFrom ofs bs k
   = slowValidateUtf8ChunkFrom (validPrefixEnd ofs 64)
   where
     validPrefixEnd i w
-      | j > i && isValidUtf8Slice i (j - i) =
+      | j > i && isValidUtf8Slice i (j - i) bs =
           if end == B.length bs then j else validPrefixEnd j (2 * w)
       | otherwise = i
       where
         end = i + min w (B.length bs - i)
-        j = guessUtf8Boundary end
-    isValidUtf8Slice i n =
-#ifdef SIMDUTF
-      withBS (B.drop i bs) $ \ fp _ -> unsafeDupablePerformIO $
-        unsafeWithForeignPtr fp $ \ptr -> (/= 0) <$>
-          c_is_valid_utf8 ptr (fromIntegral n)
-#else
-      B.isValidUtf8 $ B.take n (B.drop i bs)
-#endif
-    isBoundary end n p = end - n >= ofs && p (B.index bs (end - n))
-    guessUtf8Boundary end
-      | isBoundary end 1 (< 0x80) = end      -- last char is ASCII (common short-circuit)
-      | isBoundary end 1 (0xc2 <=) = end - 1  -- last char starts a two-(or more-)byte code point
-      | isBoundary end 2 (0xe0 <=) = end - 2  -- pre-last char starts a three-or-four-byte code point
-      | isBoundary end 3 (0xf0 <=) = end - 3  -- third to last char starts a four-byte code point
-      | otherwise = end
+        j = guessUtf8Boundary ofs end bs
 
     -- A pure Haskell implementation of validateUtf8More.
     -- Ideally the primitives 'B.isValidUtf8' or 'c_is_valid_utf8' should give us
@@ -469,13 +477,13 @@ handleUtf8Error onErr msg w = case onErr msg (Just w) of
 
 -- This could be shorter by calling 'decodeUtf8With2' directly, but we make the
 -- first call validateUtf8Chunk directly to return even faster in successful
--- cases.
+-- cases. Before it, one call of the validator checks the whole input.
 decodeUtf8With1 ::
 #if defined(ASSERTS)
   HasCallStack =>
 #endif
   OnDecodeError -> String -> ByteString -> Text
-decodeUtf8With1 onErr msg bs = validateUtf8ChunkFrom 0 bs $ \len ms -> case ms of
+decodeUtf8With1 onErr msg bs = validateUtf8ChunkFrom validPrefix bs $ \len ms -> case ms of
     Just s
       | len == B.length bs ->
         let !(SBS.SBS arr) = SBS.toShort bs in
@@ -489,6 +497,9 @@ decodeUtf8With1 onErr msg bs = validateUtf8ChunkFrom 0 bs $ \len ms -> case ms o
          handleUtf8Error onErr msg (B.index bs len) <>
          builder <>
          skipIncomplete onErr msg s
+  where
+    end = guessUtf8Boundary 0 (B.length bs) bs
+    validPrefix = if isValidUtf8Slice 0 end bs then end else 0
 
 -- | Helper for 'Data.Text.Encoding.decodeUtf8With',
 -- 'Data.Text.Encoding.streamDecodeUtf8With', and lazy
