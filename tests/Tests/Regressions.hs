@@ -290,6 +290,19 @@ readBigNumbers = F.testGroup "readBigNumbers"
     , readBig "HexLazy"       16 (LT.replicate . fromIntegral) LT.hexadecimal
     ]
 
+-- rational should not return NaN for extreme exponents
+rational_nan :: IO ()
+rational_nan = do
+  let cases =
+        [ ("0e1000", 0)
+        , ('1' : replicate 400 '0' ++ "e-1000", 0)
+        , ("0." ++ replicate 1000 '0' ++ "1e1000", 0.1)
+        ]
+  mapM_ (\(s, x) -> do
+    let expected = Right x :: Either String Double
+    fmap fst (T.rational (T.pack s)) @?= expected
+    fmap fst (LT.rational (LT.pack s)) @?= expected) cases
+
 tests :: F.TestTree
 tests = F.testGroup "Regressions"
     [ F.testCase "hGetContents_crash" hGetContents_crash
@@ -312,5 +325,6 @@ tests = F.testGroup "Regressions"
     , F.testCase "t633" t633
     , F.testCase "t648" t648
     , F.testCase "t714" t714
+    , F.testCase "rational_nan" rational_nan
     , readBigNumbers
     ]

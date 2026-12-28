@@ -27,7 +27,6 @@ module Data.Text.Lazy.Read
 import Control.Monad (liftM)
 import Data.Char (ord)
 import Data.Int (Int8, Int16, Int32, Int64)
-import Data.Ratio ((%))
 import Data.Text.Internal.Read
 import Data.Text.Array as A
 import Data.Text.Lazy as T
@@ -178,19 +177,7 @@ signed f = runP (signa (P f))
 -- >rational "1e9223372036854775808" == Left "exponent out of range"
 rational :: Fractional a => Reader a
 {-# SPECIALIZE rational :: Reader Double #-}
-rational = floaty $ \real frac fracDenom power ->
-  -- We must be careful to prevent DDoS attacks: if the return type is 'Double',
-  -- a client rightfully expects 'rational' to operate within bounded memory.
-  -- Thus if power is small, we can compute fraction with full precision and divide.
-  -- Otherwise divide first, apply fromRational and scale last:
-  -- the small loss of precision for Double does not matter much because the result is
-  -- likely infinity or zero anyway.
-  if - 1000 < power && power < 1000
-  then let n = real * fracDenom + frac
-       in fromRational $ if power >= 0
-                         then (n * 10 ^ power) % fracDenom
-                         else n % (fracDenom * 10 ^ negate power)
-  else fromRational (real % 1 + frac % fracDenom) * (10 ^^ power)
+rational = floaty decimalToFractional
 
 -- | Read a rational number.
 --
