@@ -102,7 +102,8 @@ streamUtf16LE onErr bs = Stream next 0 (maxSize (l `shiftR` 1))
           | i >= l                         = Done
           | i+1 < l && U16.validate1 x1    = Yield (unsafeChr16 x1) (i+2)
           | i+3 < l && U16.validate2 x1 x2 = Yield (U16.chr2 x1 x2) (i+4)
-          | otherwise = decodeError "streamUtf16LE" "UTF-16LE" onErr Nothing (i+1)
+          -- An unpaired surrogate, or a lone byte at the end: skip one code unit.
+          | otherwise = decodeError "streamUtf16LE" "UTF-16LE" onErr Nothing (min l (i+2))
           where
             x1    = idx i       + (idx (i + 1) `shiftL` 8)
             x2    = idx (i + 2) + (idx (i + 3) `shiftL` 8)
@@ -120,7 +121,8 @@ streamUtf16BE onErr bs = Stream next 0 (maxSize (l `shiftR` 1))
           | i >= l                         = Done
           | i+1 < l && U16.validate1 x1    = Yield (unsafeChr16 x1) (i+2)
           | i+3 < l && U16.validate2 x1 x2 = Yield (U16.chr2 x1 x2) (i+4)
-          | otherwise = decodeError "streamUtf16BE" "UTF-16BE" onErr Nothing (i+1)
+          -- An unpaired surrogate, or a lone byte at the end: skip one code unit.
+          | otherwise = decodeError "streamUtf16BE" "UTF-16BE" onErr Nothing (min l (i+2))
           where
             x1    = (idx i `shiftL` 8)       + idx (i + 1)
             x2    = (idx (i + 2) `shiftL` 8) + idx (i + 3)
@@ -137,7 +139,8 @@ streamUtf32BE onErr bs = Stream next 0 (maxSize (l `shiftR` 2))
       next i
           | i >= l                    = Done
           | i+3 < l && U32.validate x = Yield (unsafeChr32 x) (i+4)
-          | otherwise = decodeError "streamUtf32BE" "UTF-32BE" onErr Nothing (i+1)
+          -- An invalid code unit, or a truncated one at the end: skip it.
+          | otherwise = decodeError "streamUtf32BE" "UTF-32BE" onErr Nothing (min l (i+4))
           where
             x     = shiftL x1 24 + shiftL x2 16 + shiftL x3 8 + x4
             x1    = idx i
@@ -157,7 +160,8 @@ streamUtf32LE onErr bs = Stream next 0 (maxSize (l `shiftR` 2))
       next i
           | i >= l                    = Done
           | i+3 < l && U32.validate x = Yield (unsafeChr32 x) (i+4)
-          | otherwise = decodeError "streamUtf32LE" "UTF-32LE" onErr Nothing (i+1)
+          -- An invalid code unit, or a truncated one at the end: skip it.
+          | otherwise = decodeError "streamUtf32LE" "UTF-32LE" onErr Nothing (min l (i+4))
           where
             x     = shiftL x4 24 + shiftL x3 16 + shiftL x2 8 + x1
             x1    = idx i

@@ -350,6 +350,20 @@ t_decode_utf8_lenient :: Property
 t_decode_utf8_lenient = forAllShrinkShow arbitrary shrink (show . BL.toChunks) $ \bs ->
     decodeLL bs === (TL.fromStrict . decodeL . B.concat . BL.toChunks) bs
 
+-- The lenient UTF-16 and UTF-32 decoders of lazy bytestrings should not depend
+-- on how they are chunked, and they should agree with the strict decoders.
+t_decode_utf16_utf32_lenient :: Property
+t_decode_utf16_utf32_lenient = forAllShrinkShow arbitrary shrink (show . BL.toChunks) $ \bs ->
+    let strict = BL.toStrict bs
+        check lazyDecoder strictDecoder =
+          lazyDecoder E.lenientDecode bs === TL.fromStrict (strictDecoder E.lenientDecode strict)
+    in conjoin
+      [ check EL.decodeUtf16LEWith E.decodeUtf16LEWith
+      , check EL.decodeUtf16BEWith E.decodeUtf16BEWith
+      , check EL.decodeUtf32LEWith E.decodeUtf32LEWith
+      , check EL.decodeUtf32BEWith E.decodeUtf32BEWith
+      ]
+
 -- See http://unicode.org/faq/utf_bom.html#gen8
 -- A sequence such as <110xxxxx2 0xxxxxxx2> is illegal ...
 -- When faced with this illegal byte sequence ... a UTF-8 conformant process
@@ -515,6 +529,7 @@ testTranscoding =
     ],
     testGroup "error recovery" [
       testProperty "t_decode_utf8_lenient" t_decode_utf8_lenient,
+      testProperty "t_decode_utf16_utf32_lenient" t_decode_utf16_utf32_lenient,
       testProperty "t_decode_with_error2" t_decode_with_error2,
       testProperty "t_decode_with_error3" t_decode_with_error3,
       testProperty "t_decode_with_error4" t_decode_with_error4,

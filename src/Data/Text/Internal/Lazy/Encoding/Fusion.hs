@@ -62,6 +62,12 @@ data S = S0
        | S3 {-# UNPACK #-} !Word8 {-# UNPACK #-} !Word8 {-# UNPACK #-} !Word8
        | S4 {-# UNPACK #-} !Word8 {-# UNPACK #-} !Word8 {-# UNPACK #-} !Word8 {-# UNPACK #-} !Word8
 
+-- | Drop the first UTF-16 code unit, or what is left of it, from the buffer.
+dropUnit16 :: S -> S
+dropUnit16 (S3 _ _ c)   = S1 c
+dropUnit16 (S4 _ _ c d) = S2 c d
+dropUnit16 _            = S0
+
 data T = T !ByteString !S {-# UNPACK #-} !Int
 
 -- | /O(n)/ Convert a lazy 'ByteString' into a 'Stream Char', using
@@ -139,11 +145,12 @@ streamUtf16LE onErr bs0 = Stream next (T bs0 S0 0) unknownSize
         S1 w1          -> next (T bs (S2 w1 x)       (i+1))
         S2 w1 w2       -> next (T bs (S3 w1 w2 x)    (i+1))
         S3 w1 w2 w3    -> next (T bs (S4 w1 w2 w3 x) (i+1))
-        S4 w1 w2 w3 w4 -> decodeError "streamUtf16LE" "UTF-16LE" onErr (Just w1)
-                           (T bs (S4 w2 w3 w4 x)     (i+1))
+        -- w1 w2 is an unpaired surrogate: skip it and keep w3 w4.
+        S4 w1 _  w3 w4 -> decodeError "streamUtf16LE" "UTF-16LE" onErr (Just w1)
+                           (T bs (S2 w3 w4)          i)
         where x = B.unsafeIndex ps i
     consume (T Empty S0 _) = Done
-    consume (T Empty _  i) = decodeError "streamUtf16LE" "UTF-16LE" onErr Nothing (T Empty S0 i)
+    consume (T Empty s  i) = decodeError "streamUtf16LE" "UTF-16LE" onErr Nothing (T Empty (dropUnit16 s) i)
 {-# INLINE [0] streamUtf16LE #-}
 
 -- | /O(n)/ Convert a 'ByteString' into a 'Stream Char', using big
@@ -179,11 +186,12 @@ streamUtf16BE onErr bs0 = Stream next (T bs0 S0 0) unknownSize
         S1 w1          -> next (T bs (S2 w1 x)       (i+1))
         S2 w1 w2       -> next (T bs (S3 w1 w2 x)    (i+1))
         S3 w1 w2 w3    -> next (T bs (S4 w1 w2 w3 x) (i+1))
-        S4 w1 w2 w3 w4 -> decodeError "streamUtf16BE" "UTF-16BE" onErr (Just w1)
-                           (T bs (S4 w2 w3 w4 x)     (i+1))
+        -- w1 w2 is an unpaired surrogate: skip it and keep w3 w4.
+        S4 w1 _  w3 w4 -> decodeError "streamUtf16BE" "UTF-16BE" onErr (Just w1)
+                           (T bs (S2 w3 w4)          i)
         where x = B.unsafeIndex ps i
     consume (T Empty S0 _) = Done
-    consume (T Empty _  i) = decodeError "streamUtf16BE" "UTF-16BE" onErr Nothing (T Empty S0 i)
+    consume (T Empty s  i) = decodeError "streamUtf16BE" "UTF-16BE" onErr Nothing (T Empty (dropUnit16 s) i)
 {-# INLINE [0] streamUtf16BE #-}
 
 -- | /O(n)/ Convert a 'ByteString' into a 'Stream Char', using big
@@ -223,8 +231,9 @@ streamUtf32BE onErr bs0 = Stream next (T bs0 S0 0) unknownSize
         S1 w1          -> next (T bs (S2 w1 x)       (i+1))
         S2 w1 w2       -> next (T bs (S3 w1 w2 x)    (i+1))
         S3 w1 w2 w3    -> next (T bs (S4 w1 w2 w3 x) (i+1))
-        S4 w1 w2 w3 w4 -> decodeError "streamUtf32BE" "UTF-32BE" onErr (Just w1)
-                           (T bs (S4 w2 w3 w4 x)     (i+1))
+        -- An invalid code unit: skip all four bytes.
+        S4 w1 _  _  _  -> decodeError "streamUtf32BE" "UTF-32BE" onErr (Just w1)
+                           (T bs S0                  i)
         where x = B.unsafeIndex ps i
     consume (T Empty S0 _) = Done
     consume (T Empty _  i) = decodeError "streamUtf32BE" "UTF-32BE" onErr Nothing (T Empty S0 i)
@@ -267,8 +276,9 @@ streamUtf32LE onErr bs0 = Stream next (T bs0 S0 0) unknownSize
         S1 w1          -> next (T bs (S2 w1 x)       (i+1))
         S2 w1 w2       -> next (T bs (S3 w1 w2 x)    (i+1))
         S3 w1 w2 w3    -> next (T bs (S4 w1 w2 w3 x) (i+1))
-        S4 w1 w2 w3 w4 -> decodeError "streamUtf32LE" "UTF-32LE" onErr (Just w1)
-                           (T bs (S4 w2 w3 w4 x)     (i+1))
+        -- An invalid code unit: skip all four bytes.
+        S4 w1 _  _  _  -> decodeError "streamUtf32LE" "UTF-32LE" onErr (Just w1)
+                           (T bs S0                  i)
         where x = B.unsafeIndex ps i
     consume (T Empty S0 _) = Done
     consume (T Empty _  i) = decodeError "streamUtf32LE" "UTF-32LE" onErr Nothing (T Empty S0 i)
