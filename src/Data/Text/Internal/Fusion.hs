@@ -53,7 +53,7 @@ module Data.Text.Internal.Fusion
 import Prelude (Bool(..), Char, Eq(..), Maybe(..), Monad(..), Int,
                 Num(..), Ord(..), ($), (&&),
                 otherwise)
-import Data.Bits (shiftL, shiftR)
+import Data.Bits (shiftR)
 import Data.Text.Internal (Text(..))
 import Data.Text.Internal.Private (runText)
 import Data.Text.Internal.Unsafe.Char (unsafeChr8, unsafeWrite)
@@ -175,7 +175,7 @@ unstream (Stream next0 s0 len) = runText $ \done -> do
         -- keep uncommon case separate from the common case code
         {-# NOINLINE realloc #-}
         realloc !si !di = do
-            let newlen = (maxi + 1) * 2
+            let !newlen = I.doubleSize (maxi + 1)
             arr' <- A.resizeM arr newlen
             outer arr' (newlen - 1) si di
 
@@ -218,7 +218,7 @@ reverse (Stream next s len0)
               where j = i + 1
           Skip s1    -> loop s1 i len marr
           Yield x s1 | i < least -> {-# SCC "reverse/resize" #-} do
-                       let newLen = len `shiftL` 1
+                       let !newLen = I.doubleSize len
                        marr' <- A.new newLen
                        A.copyM marr' (newLen-len) marr 0 len
                        _ <- unsafeWrite marr' (len + i - least) x
@@ -316,7 +316,7 @@ mapAccumL f z0 (Stream next0 s0 len) = (nz, I.text na 0 nl)
               Skip s'       -> loop z s' i
               Yield x s'
                 | j >= top  -> {-# SCC "mapAccumL/resize" #-} do
-                               let top' = (top + 1) `shiftL` 1
+                               let !top' = I.doubleSize (top + 1)
                                arr' <- A.resizeM arr top'
                                outer arr' top' z s i
                 | otherwise -> do d <- unsafeWrite arr i c
