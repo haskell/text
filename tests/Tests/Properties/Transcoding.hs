@@ -361,6 +361,15 @@ t_decode_utf8_lenient_long = forAll genMixed $ \bs ->
 t_decode_utf8_lenient_linear =
   decodeL (B.replicate 3000000 0xff) @?= T.replicate 3000000 (T.singleton '\xfffd')
 
+-- A caller that skips each invalid byte and calls decodeUtf8Chunk again
+-- also takes linear time.
+t_decode_utf8_chunk_linear =
+  skipInvalid 0 (B.replicate 3000000 0xff) @?= (3000000 :: Int)
+  where
+    skipInvalid n bs = n `seq` case E.decodeUtf8Chunk bs of
+      (_, rest, Nothing) -> skipInvalid (n + 1) (B.drop 1 rest)
+      (_, _, Just _) -> n
+
 -- See http://unicode.org/faq/utf_bom.html#gen8
 -- A sequence such as <110xxxxx2 0xxxxxxx2> is illegal ...
 -- When faced with this illegal byte sequence ... a UTF-8 conformant process
@@ -530,6 +539,8 @@ testTranscoding =
       -- Emulated CI runs tests over 100 times slower; before the fix this took minutes.
       localOption (mkTimeout 90000000) $
         testCase "t_decode_utf8_lenient_linear" t_decode_utf8_lenient_linear,
+      localOption (mkTimeout 90000000) $
+        testCase "t_decode_utf8_chunk_linear" t_decode_utf8_chunk_linear,
       testProperty "t_decode_with_error2" t_decode_with_error2,
       testProperty "t_decode_with_error3" t_decode_with_error3,
       testProperty "t_decode_with_error4" t_decode_with_error4,
