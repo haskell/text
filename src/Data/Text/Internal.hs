@@ -37,8 +37,6 @@ module Data.Text.Internal
     -- * Code that must be here for accessibility
     , empty
     , append
-    -- * Utilities
-    , firstf
     -- * Checked multiplication
     , mul
     , mul32
@@ -152,11 +150,6 @@ safe c
     | ord c .&. 0x1ff800 /= 0xd800 = c
     | otherwise                    = '\xfffd'
 {-# INLINE [0] safe #-}
-
--- | Apply a function to the first element of an optional pair.
-firstf :: (a -> c) -> Maybe (a,b) -> Maybe (c,b)
-firstf f (Just (a, b)) = Just (f a, b)
-firstf _  Nothing      = Nothing
 
 -- | Checked multiplication.  Calls 'error' if the result would
 -- overflow.

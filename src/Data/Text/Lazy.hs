@@ -4,6 +4,7 @@
 {-# LANGUAGE TemplateHaskellQuotes #-}
 {-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE PatternSynonyms #-}
+{-# LANGUAGE ScopedTypeVariables #-}
 {-# LANGUAGE ViewPatterns #-}
 
 -- |
@@ -224,8 +225,9 @@ import GHC.Read (Read(readPrec, readListPrec), readListPrecDefault)
 import qualified Prelude as P
 import Control.Arrow (first)
 import Control.DeepSeq (NFData(..))
+import Control.Monad.ST (ST, runST)
 import Data.Bits (finiteBitSize, toIntegralSized)
-import Data.Int (Int64)
+import Data.Int (Int, Int64)
 import qualified Data.List as L hiding (head, tail)
 import Data.Char (isSpace)
 import Data.Coerce (coerce)
@@ -248,11 +250,12 @@ import qualified Data.Text.Internal.Lazy.Fusion as S
 import Data.Text.Internal.Lazy.Fusion (stream, unstream)
 import Data.Text.Internal.Lazy (Text(..), chunk, empty, foldlChunks, foldrChunks, splitAtWord,
                                 smallChunkSize, defaultChunkSize, equal, LazyText)
-import Data.Text.Internal (firstf, safe, text)
+import Data.Text.Internal (safe, text)
 import Data.Text.Internal.Reverse (reverseNonEmpty)
 import Data.Text.Internal.Transformation (mapNonEmpty, toCaseFoldNonEmpty, toLowerNonEmpty, toUpperNonEmpty, toTitleNonEmptyFrom, filter_)
 import Data.Text.Lazy.Encoding (decodeUtf8', encodeUtf8Builder)
 import Data.Text.Internal.Lazy.Search (indices)
+import Data.Text.Internal.Unsafe.Char (unsafeWrite)
 import qualified GHC.CString as GHC
 import qualified GHC.Exts as Exts
 import GHC.Char (eqChar, neChar)
@@ -1135,9 +1138,24 @@ iterate f c = let t c' = Chunk (T.singleton c') (t (f c'))
 -- 'Just' @(a,b)@.  In this case, @a@ is the next 'Char' in the
 -- string, and @b@ is the seed value for further production.
 -- Performs replacement on invalid scalar values.
-unfoldr :: (a -> Maybe (Char,a)) -> a -> Text
-unfoldr f s = unstream (S.unfoldr (firstf safe . f) s)
-{-# INLINE unfoldr #-}
+unfoldr :: forall a. (a -> Maybe (Char,a)) -> a -> Text
+unfoldr f z0 = runST $ do
+  let dstLen0 = 4
+  marr <- A.new dstLen0
+  outer marr dstLen0 0 z0
+  where
+    outer :: forall s. A.MArray s -> Int -> Int -> a -> ST s Text
+    outer !dst !dstLen = inner
+      where
+        inner !dstOff z
+          | dstOff + 4 > dstLen = do
+            chunkUnfolding dst dstLen dstOff (\a b c -> outer a b c z)
+          | otherwise = case f z of
+            Nothing -> finishUnfolding dst dstOff
+            Just (c, z') -> do
+              d <- unsafeWrite dst dstOff (safe c)
+              inner (dstOff + d) z'
+{-# INLINABLE unfoldr #-}
 
 -- | /O(n)/ Like 'unfoldr', 'unfoldrN' builds a 'Text' from a seed
 -- value. However, the length of the result should be limited by the
@@ -1145,9 +1163,38 @@ unfoldr f s = unstream (S.unfoldr (firstf safe . f) s)
 -- 'unfoldr' when the maximum length of the result is known and
 -- correct, otherwise its performance is similar to 'unfoldr'.
 -- Performs replacement on invalid scalar values.
-unfoldrN :: Int64 -> (a -> Maybe (Char,a)) -> a -> Text
-unfoldrN n f s = unstream (S.unfoldrN n (firstf safe . f) s)
-{-# INLINE unfoldrN #-}
+unfoldrN :: forall a. Int64 -> (a -> Maybe (Char,a)) -> a -> Text
+unfoldrN sizeLimit f z0 = runST $ do
+  let dstLen0 = max 4 (fromIntegral sizeLimit)
+  marr <- A.new dstLen0
+  outer marr dstLen0 0 sizeLimit z0
+  where
+    outer :: forall s. A.MArray s -> Int -> Int -> Int64 -> a -> ST s Text
+    outer !dst !dstLen = inner
+      where
+        inner !dstOff 0 _ = finishUnfolding dst dstOff
+        inner !dstOff !charsLeft !z
+          | dstOff + 4 > dstLen =
+            chunkUnfolding dst dstLen dstOff (\a b c -> outer a b c charsLeft z)
+          | otherwise = case f z of
+            Nothing -> finishUnfolding dst dstOff
+            Just (c, z') -> do
+              d <- unsafeWrite dst dstOff (safe c)
+              inner (dstOff + d) (charsLeft - 1) z'
+{-# INLINABLE unfoldrN #-}
+
+chunkUnfolding :: A.MArray s -> Int -> Int -> (A.MArray s -> Int -> Int -> ST s Text) -> ST s Text
+chunkUnfolding !dst !dstLen !dstOff cont = do
+  arr <- A.unsafeFreeze dst
+  let !dstLen' = dstLen P.* 2
+  dst' <- A.new dstLen'
+  Chunk (T.Text arr 0 dstOff) <$> cont dst' dstLen' 0
+
+finishUnfolding :: forall s. A.MArray s -> Int -> ST s Text
+finishUnfolding !dst !dstOff = do
+  A.shrinkM dst dstOff
+  arr <- A.unsafeFreeze dst
+  pure $ if dstOff == 0 then Empty else Chunk (T.Text arr 0 dstOff) Empty
 
 -- | /O(n)/ 'take' @n@, applied to a 'Text', returns the prefix of the
 -- 'Text' of length @n@, or the 'Text' itself if @n@ is greater than
