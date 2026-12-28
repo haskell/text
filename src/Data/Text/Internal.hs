@@ -43,6 +43,8 @@ module Data.Text.Internal
     , mul
     , mul32
     , mul64
+    -- * Checked buffer growth
+    , doubleSize
     -- * Debugging
     , showText
     -- * Conversions
@@ -201,6 +203,17 @@ mul32 a b = case int32ToInt64 a * int32ToInt64 b of
 {-# INLINE mul32 #-}
 infixl 7 `mul32`
 
+-- | Double the size of a buffer.  Calls 'error' if the result would
+-- overflow, which is a concern mainly on 32-bit architectures:
+-- 'A.new' and 'A.resizeM' do not reject negative sizes, but
+-- reinterpret them as unsigned.
+doubleSize :: Int -> Int
+doubleSize n
+  | n' > n    = n'
+  | otherwise = error "Data.Text: size overflow"
+  where n' = n * 2
+{-# NOINLINE doubleSize #-}
+
 intToInt64 :: Int -> Int64
 intToInt64 = fromIntegral
 
@@ -265,7 +278,7 @@ pack xs = runST $ do
           -- Each 'Char' takes up to 4 bytes
           | dstOff + 4 > dstLen = do
             -- Double size of the buffer
-            let !dstLen' = dstLen * 2
+            let !dstLen' = doubleSize dstLen
             dst' <- A.resizeM dst dstLen'
             outer dst' dstLen' dstOff ccs
           | otherwise = do
