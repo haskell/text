@@ -1,4 +1,4 @@
-/* auto-generated on 2026-01-13 09:03:21 +0100. Do not edit! */
+/* auto-generated on 2026-12-19 10:04:15 +0000. Do not edit! */
 /* begin file include/simdutf.h */
 #ifndef SIMDUTF_H
 #define SIMDUTF_H
@@ -50,8 +50,8 @@
   #define SIMDUTF_CPLUSPLUS11 1
 #endif
 
-#ifndef SIMDUTF_CPLUSPLUS11
-  #error simdutf requires a compiler compliant with the C++11 standard
+#ifndef SIMDUTF_CPLUSPLUS17
+  #error simdutf requires a compiler compliant with the C++17 standard
 #endif
 
 #endif // SIMDUTF_COMPILER_CHECK_H
@@ -68,6 +68,7 @@
 #include <cfloat>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #ifndef _WIN32
   // strcasecmp, strncasecmp
@@ -171,7 +172,7 @@
 #elif defined(__aarch64__) || defined(_M_ARM64) || defined(_M_ARM64EC)
   #define SIMDUTF_IS_ARM64 1
 #elif defined(__PPC64__) || defined(_M_PPC64)
-  #if defined(__VEC__) && defined(__ALTIVEC__)
+  #if defined(__VEC__) && defined(__ALTIVEC__) && defined(__POWER8_VECTOR__)
     #define SIMDUTF_IS_PPC64 1
   #endif
 #elif defined(__s390__)
@@ -185,7 +186,7 @@
   //   #define SIMDUTF_HAS_RVV_TARGET_REGION 1
   // #elif ...
   //  Check for special compiler versions that implement pre v1.0 intrinsics
-  #if __riscv_v_intrinsic >= 11000
+  #if __riscv_v_intrinsic >= 11000 && !SIMDUTF_IS_BIG_ENDIAN
     #define SIMDUTF_HAS_RVV_INTRINSICS 1
   #endif
 
@@ -208,6 +209,24 @@
     #define SIMDUTF_IS_LASX 1 // We can always run both
   #elif defined(__loongarch_sx)
     #define SIMDUTF_IS_LSX 1
+    // Adjust for runtime dispatching support.
+    #if defined(__GNUC__) && !defined(__clang__) &&                            \
+        !defined(__INTEL_COMPILER) && !defined(__NVCOMPILER)
+      #if __GNUC__ > 15 || (__GNUC__ == 15 && __GNUC_MINOR__ >= 0)
+        // We are ok, we will support runtime dispatch for LASX.
+      #else
+        // We disable runtime dispatch for LASX, which means that we will not be
+        // able to use LASX even if it is supported by the hardware. Loongson
+        // users should update to GCC 15 or better.
+        #define SIMDUTF_IMPLEMENTATION_LASX 0
+      #endif
+    #elif defined(__clang__)
+      // LLVM supports runtime dispatch for LASX, see simdutf/lasx/intrinsics.h.
+    #else
+      // We are not using GCC or LLVM, so we do not support runtime dispatch
+      // for LASX. https://godbolt.org/z/jcMnrjYhs
+      #define SIMDUTF_IMPLEMENTATION_LASX 0
+    #endif
   #endif
 #else
   // The simdutf library is designed
@@ -415,6 +434,7 @@
 // Sometimes logging is useful, but we want it disabled by default
 // and free of any logging code in release builds.
 #ifdef SIMDUTF_LOGGING
+  #include <cstdlib>
   #include <iostream>
   #define simdutf_log(msg)                                                     \
     std::cout << "[" << __FUNCTION__ << "]: " << msg << std::endl              \
@@ -432,6 +452,10 @@
   #define simdutf_log_assert(cond, msg)
 #endif
 
+#if SIMDUTF_CPLUSPLUS17
+  #define simdutf_unused [[maybe_unused]]
+#endif // SIMDUTF_CPLUSPLUS17
+
 #if defined(SIMDUTF_REGULAR_VISUAL_STUDIO)
   #define SIMDUTF_DEPRECATED __declspec(deprecated)
 
@@ -439,7 +463,9 @@
   #define simdutf_always_inline __forceinline // always inline, no matter what
   #define simdutf_never_inline __declspec(noinline)
 
-  #define simdutf_unused
+  #ifndef simdutf_unused
+    #define simdutf_unused
+  #endif // simdutf_unused
   #define simdutf_warn_unused
 
   #ifndef simdutf_likely
@@ -482,8 +508,9 @@
     inline __attribute__((always_inline)) // always inline, no matter what
   #define SIMDUTF_DEPRECATED __attribute__((deprecated))
   #define simdutf_never_inline inline __attribute__((noinline))
-
-  #define simdutf_unused __attribute__((unused))
+  #ifndef simdutf_unused
+    #define simdutf_unused __attribute__((unused))
+  #endif // simdutf_unused
   #define simdutf_warn_unused __attribute__((warn_unused_result))
 
   #ifndef simdutf_likely
@@ -530,13 +557,6 @@
   // clang-format on
 
 #endif // MSC_VER
-
-// Conditional constexpr macro: expands to constexpr for C++17+, empty otherwise
-#if SIMDUTF_CPLUSPLUS17
-  #define simdutf_constexpr constexpr
-#else
-  #define simdutf_constexpr
-#endif
 
 // Will evaluate to constexpr in C++23 or later. This makes it possible to mark
 // functions constexpr if the "if consteval" feature is available to use.
@@ -591,12 +611,26 @@
   #define simdutf_maybe_unused
 #endif
 
+#if SIMDUTF_CPLUSPLUS > 202302L && defined(__has_cpp_attribute)
+  #if __has_cpp_attribute(indeterminate)
+    #define simdutf_indeterminate [[indeterminate]]
+  #endif
+#endif
+#if !defined(simdutf_indeterminate) && defined(__has_attribute)
+  #if __has_attribute(uninitialized)
+    #define simdutf_indeterminate __attribute__((uninitialized))
+  #endif
+#endif
+#ifndef simdutf_indeterminate
+  #define simdutf_indeterminate
+#endif
+
 #endif // SIMDUTF_COMMON_DEFS_H
 /* end file include/simdutf/common_defs.h */
 /* begin file include/simdutf/encoding_types.h */
 #ifndef SIMDUTF_ENCODING_TYPES_H
 #define SIMDUTF_ENCODING_TYPES_H
-#include <string>
+#include <string_view>
 
 #if !defined(SIMDUTF_NO_STD_TEXT_ENCODING) &&                                  \
     defined(__cpp_lib_text_encoding) && __cpp_lib_text_encoding >= 202306L
@@ -637,14 +671,14 @@ match_system(endianness e) {
   return e == endianness::NATIVE;
 }
 
-simdutf_warn_unused std::string to_string(encoding_type bom);
+simdutf_warn_unused std::string_view to_string(encoding_type bom);
 
 // Note that BOM for UTF8 is discouraged.
 namespace BOM {
 
 /**
  * Checks for a BOM. If not, returns unspecified
- * @param input         the string to process
+ * @param byte          the string to process
  * @param length        the length of the string in code units
  * @return the corresponding encoding
  */
@@ -785,6 +819,8 @@ from_std_encoding_native(const std::text_encoding &enc) noexcept {
 /* begin file include/simdutf/error.h */
 #ifndef SIMDUTF_ERROR_H
 #define SIMDUTF_ERROR_H
+#include <string_view>
+
 namespace simdutf {
 
 enum error_code {
@@ -826,7 +862,7 @@ enum error_code {
   OUTPUT_BUFFER_TOO_SMALL,  // The provided buffer is too small.
   OTHER                     // Not related to validation/transcoding.
 };
-#if SIMDUTF_CPLUSPLUS17
+
 inline std::string_view error_to_string(error_code code) noexcept {
   switch (code) {
   case SUCCESS:
@@ -855,7 +891,6 @@ inline std::string_view error_to_string(error_code code) noexcept {
     return "OTHER";
   }
 }
-#endif
 
 struct result {
   error_code error;
@@ -907,6 +942,54 @@ struct full_result {
   }
 };
 
+struct utf8_result {
+  error_code error;
+  size_t input_count;
+  size_t continuation_count;
+  size_t four_byte_count;
+
+  simdutf_really_inline simdutf_constexpr23 utf8_result() noexcept
+      : error{error_code::SUCCESS}, input_count{0}, continuation_count{0},
+        four_byte_count{0} {}
+
+  simdutf_really_inline simdutf_constexpr23
+  utf8_result(error_code err, size_t pos_in, size_t continuation_count_,
+              size_t four_byte_count_) noexcept
+      : error{err}, input_count{pos_in},
+        continuation_count{continuation_count_},
+        four_byte_count{four_byte_count_} {}
+
+  simdutf_really_inline simdutf_constexpr23 size_t
+  utf16_length() const noexcept {
+    return input_count - continuation_count + four_byte_count;
+  }
+
+  // The number of code points in the valid prefix, which is also the number of
+  // UTF-32 code units.
+  simdutf_really_inline simdutf_constexpr23 size_t
+  utf32_length() const noexcept {
+    return input_count - continuation_count;
+  }
+};
+
+// UTF-16 size of a possibly ill-formed UTF-8 string, plus the first few
+// ill-formed subsequences. Pass this to convert_utf8_to_utf16_with_replacement
+// on the same bytes. error_offset entries are byte indexes from the start of
+// that input. count is always the full number of char16_t. more_errors is
+// true when the input has ill-formed subsequences past the stored ones.
+struct utf8_to_utf16_result {
+  static constexpr size_t max_errors = 16;
+  error_code error;
+  size_t count;
+  size_t error_count;
+  bool more_errors;
+  size_t error_offset[max_errors];
+
+  simdutf_really_inline simdutf_constexpr23 utf8_to_utf16_result() noexcept
+      : error{error_code::SUCCESS}, count{0}, error_count{0},
+        more_errors{false}, error_offset{} {}
+};
+
 } // namespace simdutf
 #endif
 /* end file include/simdutf/error.h */
@@ -922,18 +1005,18 @@ SIMDUTF_DISABLE_UNDESIRED_WARNINGS
 #define SIMDUTF_SIMDUTF_VERSION_H
 
 /** The version of simdutf being used (major.minor.revision) */
-#define SIMDUTF_VERSION "8.0.0"
+#define SIMDUTF_VERSION "9.6.0"
 
 namespace simdutf {
 enum {
   /**
    * The major version (MAJOR.minor.revision) of simdutf being used.
    */
-  SIMDUTF_VERSION_MAJOR = 8,
+  SIMDUTF_VERSION_MAJOR = 9,
   /**
    * The minor version (major.MINOR.revision) of simdutf being used.
    */
-  SIMDUTF_VERSION_MINOR = 0,
+  SIMDUTF_VERSION_MINOR = 6,
   /**
    * The revision (major.minor.REVISION) of simdutf being used.
    */
@@ -949,7 +1032,6 @@ enum {
 #if !defined(SIMDUTF_NO_THREADS)
   #include <atomic>
 #endif
-#include <string>
 #ifdef SIMDUTF_INTERNAL_TESTS
   #include <vector>
 #endif
@@ -1006,8 +1088,13 @@ POSSIBILITY OF SUCH DAMAGE.
 #include <cstdlib>
 #if defined(_MSC_VER)
   #include <intrin.h>
-#elif defined(HAVE_GCC_GET_CPUID) && defined(USE_GCC_GET_CPUID)
+#elif (defined(HAVE_GCC_GET_CPUID) && defined(USE_GCC_GET_CPUID)) ||           \
+    defined(__FILC__)
   #include <cpuid.h>
+#endif
+
+#ifdef __FILC__
+  #include <stdfil.h>
 #endif
 
 
@@ -1030,6 +1117,17 @@ struct simdutf_riscv_hwprobe {
 // bits/hwcap.h
 // #define HWCAP_LOONGARCH_LSX             (1 << 4)
 // #define HWCAP_LOONGARCH_LASX            (1 << 5)
+#endif
+#if defined(__aarch64__) && defined(__linux__)
+  #include <sys/auxv.h>
+#endif
+#if (defined(__aarch64__) || defined(_M_ARM64) || defined(_M_ARM64EC)) &&      \
+    defined(_WIN32) && !defined(_WINDOWS_)
+// We avoid including <windows.h> (macro pollution); this matches the
+// declaration in the Windows SDK (BOOL WINAPI
+// IsProcessorFeaturePresent(DWORD)).
+extern "C" __declspec(dllimport) int __stdcall IsProcessorFeaturePresent(
+    unsigned long ProcessorFeature);
 #endif
 
 namespace simdutf {
@@ -1058,6 +1156,8 @@ enum instruction_set {
   ZVBB = 0x8000,
   LSX = 0x40000,
   LASX = 0x80000,
+  SVE = 0x100000,
+  SVE2 = 0x200000,
 };
 
 #if defined(__PPC64__)
@@ -1097,8 +1197,60 @@ static inline uint32_t detect_supported_architectures() {
 
 #elif defined(__aarch64__) || defined(_M_ARM64) || defined(_M_ARM64EC)
 
+  #if defined(__linux__)
+    // The kernel advertises SVE in AT_HWCAP and SVE2 in AT_HWCAP2. Older
+    // headers may not define these constants, so we provide the kernel's values
+    // (we deliberately do not include <asm/hwcap.h>, which is not available on
+    // all toolchains, e.g., musl without linux-headers).
+    #ifndef AT_HWCAP2
+      #define AT_HWCAP2 26
+    #endif
+    #ifndef HWCAP_SVE
+      #define HWCAP_SVE (1 << 22)
+    #endif
+    #ifndef HWCAP2_SVE2
+      #define HWCAP2_SVE2 (1 << 1)
+    #endif
+  #endif // __linux__
+
+  #if defined(_WIN32)
+    // Only recent Windows SDKs define these processor features.
+    #ifndef PF_ARM_SVE_INSTRUCTIONS_AVAILABLE
+      #define PF_ARM_SVE_INSTRUCTIONS_AVAILABLE 46
+    #endif
+    #ifndef PF_ARM_SVE2_INSTRUCTIONS_AVAILABLE
+      #define PF_ARM_SVE2_INSTRUCTIONS_AVAILABLE 47
+    #endif
+  #endif // _WIN32
+
 static inline uint32_t detect_supported_architectures() {
-  return instruction_set::NEON;
+  // NEON is mandatory on AArch64.
+  uint32_t host_isa = instruction_set::NEON;
+  #if defined(__linux__)
+  unsigned long hwcap = getauxval(AT_HWCAP);
+  unsigned long hwcap2 = getauxval(AT_HWCAP2);
+  if (hwcap & HWCAP_SVE) {
+    host_isa |= instruction_set::SVE;
+    // We only claim SVE2 when SVE is also present. Before Linux 6.14, the
+    // kernel set HWCAP2_SVE2 on processors implementing SME(2) but not SVE,
+    // because SVE2 instructions are available in streaming mode. Our SVE2
+    // code runs in non-streaming mode and needs actual SVE.
+    if (hwcap2 & HWCAP2_SVE2) {
+      host_isa |= instruction_set::SVE2;
+    }
+  }
+  #elif defined(_WIN32)
+  if (IsProcessorFeaturePresent(PF_ARM_SVE_INSTRUCTIONS_AVAILABLE)) {
+    host_isa |= instruction_set::SVE;
+    // As on Linux, require SVE before claiming SVE2.
+    if (IsProcessorFeaturePresent(PF_ARM_SVE2_INSTRUCTIONS_AVAILABLE)) {
+      host_isa |= instruction_set::SVE2;
+    }
+  }
+  #endif
+  // On other systems (e.g., macOS, where Apple Silicon has no SVE), we only
+  // report NEON.
+  return host_isa;
 }
 
 #elif defined(__x86_64__) || defined(_M_AMD64) // x64
@@ -1157,7 +1309,8 @@ static inline void cpuid(uint32_t *eax, uint32_t *ebx, uint32_t *ecx,
   *ebx = cpu_info[1];
   *ecx = cpu_info[2];
   *edx = cpu_info[3];
-  #elif defined(HAVE_GCC_GET_CPUID) && defined(USE_GCC_GET_CPUID)
+  #elif (defined(HAVE_GCC_GET_CPUID) && defined(USE_GCC_GET_CPUID)) ||         \
+      defined(__FILC__)
   uint32_t level = *eax;
   __get_cpuid(level, eax, ebx, ecx, edx);
   #else
@@ -1173,6 +1326,8 @@ static inline void cpuid(uint32_t *eax, uint32_t *ebx, uint32_t *ecx,
 static inline uint64_t xgetbv() {
   #if defined(_MSC_VER)
   return _xgetbv(0);
+  #elif defined(__FILC__)
+  return zxgetbv();
   #else
   uint32_t xcr0_lo, xcr0_hi;
   asm volatile("xgetbv\n\t" : "=a"(xcr0_lo), "=d"(xcr0_hi) : "c"(0));
@@ -1280,14 +1435,13 @@ static inline uint32_t detect_supported_architectures() {
 #endif // SIMDutf_INTERNAL_ISADETECTION_H
 /* end file include/simdutf/internal/isadetection.h */
 
+#include <string_view>
 #if SIMDUTF_SPAN
   #include <concepts>
   #include <type_traits>
   #include <span>
   #include <tuple>
-#endif
-#if SIMDUTF_CPLUSPLUS17
-  #include <string_view>
+  #include <utility> // for std::unreachable
 #endif
 // The following defines are conditionally enabled/disabled during amalgamation.
 // By default all features are enabled, regular code shouldn't check them. Only
@@ -1298,13 +1452,27 @@ static inline uint32_t detect_supported_architectures() {
 //      #   error("Please amalgamate simdutf with UTF-16 support")
 //      #endif
 //
-#define SIMDUTF_FEATURE_DETECT_ENCODING 1
-#define SIMDUTF_FEATURE_ASCII 1
-#define SIMDUTF_FEATURE_LATIN1 1
+#define SIMDUTF_FEATURE_DETECT_ENCODING 0
+#define SIMDUTF_FEATURE_ASCII 0
+#define SIMDUTF_FEATURE_LATIN1 0
 #define SIMDUTF_FEATURE_UTF8 1
-#define SIMDUTF_FEATURE_UTF16 1
-#define SIMDUTF_FEATURE_UTF32 1
-#define SIMDUTF_FEATURE_BASE64 1
+#define SIMDUTF_FEATURE_UTF16 0
+#define SIMDUTF_FEATURE_UTF32 0
+#define SIMDUTF_FEATURE_BASE64 0
+
+/// helpers placed in namespace detail are not a part of the public API
+namespace simdutf {
+namespace detail {
+namespace {
+// this is to avoid including <algorithm> just for min
+constexpr std::size_t min(std::size_t a, std::size_t b) {
+  return a < b ? a : b;
+}
+template <typename T, typename U>
+constexpr std::size_t min(const T &a, const U &b) = delete;
+} // namespace
+} // namespace detail
+} // namespace simdutf
 
 #if SIMDUTF_CPLUSPLUS23
 /* begin file include/simdutf/constexpr_ptr.h */
@@ -1496,6 +1664,42 @@ concept output_span_of_byte_like = requires(T &t) {
   { *t.data() } noexcept -> is_mutable;
 };
 
+  #if SIMDUTF_CPLUSPLUS23
+// Give the scalar base64 code a char copy of a non-char span (constexpr only).
+template <typename F> constexpr auto with_char_input(const auto &input, F &&f) {
+  using T = std::remove_cvref_t<decltype(*input.data())>;
+  if constexpr (std::is_same_v<T, char>) {
+    return f(input.data());
+  } else {
+    char *copy = new char[input.size()];
+    for (std::size_t i = 0; i < input.size(); i++) {
+      copy[i] = static_cast<char>(input.data()[i]);
+    }
+    auto r = f(static_cast<const char *>(copy));
+    delete[] copy;
+    return r;
+  }
+}
+
+// Copy back only the written(r) bytes, leaving the rest of the output alone.
+template <typename F, typename W>
+constexpr auto with_char_output(auto &&output, F &&f, W &&written) {
+  using T = std::remove_cvref_t<decltype(*output.data())>;
+  if constexpr (std::is_same_v<T, char>) {
+    return f(output.data());
+  } else {
+    char *copy = new char[output.size()];
+    auto r = f(copy);
+    const std::size_t n = written(r);
+    for (std::size_t i = 0; i < n; i++) {
+      output.data()[i] = static_cast<T>(copy[i]);
+    }
+    delete[] copy;
+    return r;
+  }
+}
+  #endif // SIMDUTF_CPLUSPLUS23
+
 /**
  * a pointer like object, when indexed, results in a byte like result.
  * valid examples: char*, const char*, std::array<char,10>
@@ -1573,6 +1777,8 @@ template <endianness big_endian> constexpr uint16_t swap_if_needed(uint16_t c) {
 /* begin file include/simdutf/scalar/ascii.h */
 #ifndef SIMDUTF_ASCII_H
 #define SIMDUTF_ASCII_H
+
+#include <cstring>
 
 namespace simdutf {
 namespace scalar {
@@ -1663,6 +1869,7 @@ validate_with_errors(InputPtr data, size_t len) noexcept {
 #define SIMDUTF_ATOMIC_UTIL_H
 #if SIMDUTF_ATOMIC_REF
   #include <atomic>
+  #include <cstring>
 namespace simdutf {
 namespace scalar {
 
@@ -1689,7 +1896,7 @@ inline void memcpy_atomic_read(char *dst, const char *src, size_t len) {
   // Handle unaligned start
   size_t offset = reinterpret_cast<std::uintptr_t>(src) % alignment;
   if (offset) {
-    size_t to_align = std::min(len, alignment - offset);
+    size_t to_align = detail::min(len, alignment - offset);
     bbb_memcpy_atomic_read(dst, src, to_align);
     src += to_align;
     dst += to_align;
@@ -1736,7 +1943,7 @@ inline void memcpy_atomic_write(char *dst, const char *src, size_t len) {
   // Handle unaligned start
   size_t offset = reinterpret_cast<std::uintptr_t>(dst) % alignment;
   if (offset) {
-    size_t to_align = std::min(len, alignment - offset);
+    size_t to_align = detail::min(len, alignment - offset);
     bbb_memcpy_atomic_write(dst, src, to_align);
     dst += to_align;
     src += to_align;
@@ -1880,6 +2087,8 @@ simdutf_constexpr23 size_t convert(InputPtr data, size_t len,
 #ifndef SIMDUTF_LATIN1_TO_UTF8_H
 #define SIMDUTF_LATIN1_TO_UTF8_H
 
+#include <cstring>
+
 namespace simdutf {
 namespace scalar {
 namespace {
@@ -1993,6 +2202,28 @@ inline size_t convert_safe(const char *buf, size_t len, char *utf8_output,
   return utf8_pos;
 }
 
+inline full_result convert_safe_with_details(const char *buf, size_t len,
+                                             char *utf8_output,
+                                             size_t utf8_len) {
+  const size_t output_count = convert_safe(buf, len, utf8_output, utf8_len);
+  // Recover the consumed input count from the completed output. The runtime
+  // safe converter uses this helper only for its short scalar tail.
+  size_t input_count = 0;
+  size_t counted_output = 0;
+  while (input_count < len) {
+    const size_t width =
+        uint8_t(buf[input_count]) < uint8_t(0x80) ? size_t(1) : size_t(2);
+    if (counted_output + width > output_count) {
+      break;
+    }
+    input_count++;
+    counted_output += width;
+  }
+  return full_result(input_count == len ? error_code::SUCCESS
+                                        : error_code::OUTPUT_BUFFER_TOO_SMALL,
+                     input_count, output_count);
+}
+
 template <typename InputPtr, typename OutputPtr>
 #if SIMDUTF_CPLUSPLUS20
   requires(simdutf::detail::indexes_into_byte_like<InputPtr> &&
@@ -2019,6 +2250,31 @@ simdutf_constexpr23 size_t convert_safe_constexpr(InputPtr data, size_t len,
     }
   }
   return utf8_pos;
+}
+
+template <typename InputPtr, typename OutputPtr>
+#if SIMDUTF_CPLUSPLUS20
+  requires(simdutf::detail::indexes_into_byte_like<InputPtr> &&
+           simdutf::detail::index_assignable_from_char<OutputPtr>)
+#endif
+simdutf_constexpr23 full_result convert_safe_with_details_constexpr(
+    InputPtr data, size_t len, OutputPtr utf8_output, size_t utf8_len) {
+  const size_t output_count =
+      convert_safe_constexpr(data, len, utf8_output, utf8_len);
+  size_t input_count = 0;
+  size_t counted_output = 0;
+  while (input_count < len) {
+    const size_t width =
+        uint8_t(data[input_count]) < uint8_t(0x80) ? size_t(1) : size_t(2);
+    if (counted_output + width > output_count) {
+      break;
+    }
+    input_count++;
+    counted_output += width;
+  }
+  return full_result(input_count == len ? error_code::SUCCESS
+                                        : error_code::OUTPUT_BUFFER_TOO_SMALL,
+                     input_count, output_count);
 }
 
 template <typename InputPtr>
@@ -2073,13 +2329,118 @@ utf8_length_from_latin1(InputPtr input, size_t length) noexcept {
 #ifndef SIMDUTF_UTF16_H
 #define SIMDUTF_UTF16_H
 
+#include <cstring>
+
 namespace simdutf {
 namespace scalar {
 namespace utf16 {
 
+// Top bit of each 16-bit lane is set iff that code unit is a surrogate.
+// Each lane of `x` is at most 0x7C00, so `H - x` never borrows across lanes.
+template <endianness big_endian>
+simdutf_really_inline uint64_t surrogate_mask_4(uint64_t w) noexcept {
+  constexpr uint64_t H16 = 0x8000800080008000ULL;
+  constexpr uint64_t M_SURR =
+      match_system(big_endian) ? 0xF800F800F800F800ULL : 0x00F800F800F800F8ULL;
+  constexpr uint64_t D800 =
+      match_system(big_endian) ? 0xD800D800D800D800ULL : 0x00D800D800D800D8ULL;
+  const uint64_t d = (w & M_SURR) ^ D800;
+  const uint64_t x = match_system(big_endian) ? d >> 1 : d;
+  return (H16 - x) & H16;
+}
+
+// Requires `len >= 4`.
+template <endianness big_endian>
+simdutf_really_inline bool is_ascii_swar(const char16_t *data,
+                                         size_t len) noexcept {
+  constexpr uint64_t M_ASCII =
+      match_system(big_endian) ? 0xFF80FF80FF80FF80ULL : 0x80FF80FF80FF80FFULL;
+  size_t pos = 0;
+  for (; pos + 8 <= len; pos += 8) {
+    uint64_t v1, v2;
+    std::memcpy(&v1, data + pos, sizeof(uint64_t));
+    std::memcpy(&v2, data + pos + 4, sizeof(uint64_t));
+    if (((v1 | v2) & M_ASCII) != 0) {
+      return false;
+    }
+  }
+  if (pos + 4 <= len) {
+    uint64_t v;
+    std::memcpy(&v, data + pos, sizeof(uint64_t));
+    if ((v & M_ASCII) != 0) {
+      return false;
+    }
+    pos += 4;
+  }
+  if (pos < len) {
+    uint64_t v;
+    std::memcpy(&v, data + len - 4, sizeof(uint64_t));
+    return (v & M_ASCII) == 0;
+  }
+  return true;
+}
+
+// Returns `p <= len` such that `data[0..p)` is valid UTF-16 ending on a
+// character boundary; the caller continues with the scalar loop from `p`.
+// A word with surrogates is valid iff `high` moved by one lane equals `low`.
+template <endianness big_endian>
+simdutf_really_inline size_t valid_prefix(const char16_t *data,
+                                          size_t len) noexcept {
+  // bit 10 of a surrogate: 0 = high, 1 = low
+  constexpr int low_shift = match_system(big_endian) ? 5 : 13;
+  constexpr size_t checked_words = 8;
+  size_t pos = 0;
+  uint64_t carry = 0; // previous word ended with a high surrogate
+  size_t checked = 0; // stay on the checked path while surrogates are near
+  while (pos + 4 <= len) {
+    if (checked == 0) {
+      for (; pos + 8 <= len; pos += 8) {
+        uint64_t v1, v2;
+        std::memcpy(&v1, data + pos, sizeof(uint64_t));
+        std::memcpy(&v2, data + pos + 4, sizeof(uint64_t));
+        if ((surrogate_mask_4<big_endian>(v1) |
+             surrogate_mask_4<big_endian>(v2)) != 0) {
+          break;
+        }
+      }
+      if (pos + 4 > len) {
+        break;
+      }
+      checked = checked_words;
+    }
+    uint64_t w;
+    std::memcpy(&w, data + pos, sizeof(uint64_t));
+    const uint64_t surrogate = surrogate_mask_4<big_endian>(w);
+    const uint64_t low = surrogate & (w << low_shift);
+    const uint64_t high = surrogate ^ low;
+#if SIMDUTF_IS_BIG_ENDIAN
+    if (((high >> 16) | carry) != low) {
+      break;
+    }
+    carry = high << 48;
+#else
+    if (((high << 16) | carry) != low) {
+      break;
+    }
+    carry = high >> 48;
+#endif
+    pos += 4;
+    checked = surrogate != 0 ? checked_words : checked - 1;
+  }
+  return pos - (carry != 0);
+}
+
 template <endianness big_endian>
 simdutf_warn_unused simdutf_constexpr23 bool
 validate_as_ascii(const char16_t *data, size_t len) noexcept {
+#if SIMDUTF_CPLUSPLUS23
+  if !consteval
+#endif
+  {
+    if (len >= 4) {
+      return is_ascii_swar<big_endian>(data, len);
+    }
+  }
   for (size_t pos = 0; pos < len; pos++) {
     char16_t word = scalar::utf16::swap_if_needed<big_endian>(data[pos]);
     if (word >= 0x80) {
@@ -2093,6 +2454,12 @@ template <endianness big_endian>
 inline simdutf_warn_unused simdutf_constexpr23 bool
 validate(const char16_t *data, size_t len) noexcept {
   uint64_t pos = 0;
+#if SIMDUTF_CPLUSPLUS23
+  if !consteval
+#endif
+  {
+    pos = valid_prefix<big_endian>(data, len);
+  }
   while (pos < len) {
     char16_t word = scalar::utf16::swap_if_needed<big_endian>(data[pos]);
     if ((word & 0xF800) == 0xD800) {
@@ -2122,6 +2489,12 @@ template <endianness big_endian>
 inline simdutf_warn_unused simdutf_constexpr23 result
 validate_with_errors(const char16_t *data, size_t len) noexcept {
   size_t pos = 0;
+#if SIMDUTF_CPLUSPLUS23
+  if !consteval
+#endif
+  {
+    pos = valid_prefix<big_endian>(data, len);
+  }
   while (pos < len) {
     char16_t word = scalar::utf16::swap_if_needed<big_endian>(data[pos]);
     if ((word & 0xF800) == 0xD800) {
@@ -2206,24 +2579,18 @@ trim_partial_utf16(const char16_t *input, size_t length) {
   return length;
 }
 
-template <endianness big_endian>
-simdutf_constexpr bool is_high_surrogate(char16_t c) {
+template <endianness big_endian> constexpr bool is_high_surrogate(char16_t c) {
   c = scalar::utf16::swap_if_needed<big_endian>(c);
   return (0xd800 <= c && c <= 0xdbff);
 }
 
-template <endianness big_endian>
-simdutf_constexpr bool is_low_surrogate(char16_t c) {
+template <endianness big_endian> constexpr bool is_low_surrogate(char16_t c) {
   c = scalar::utf16::swap_if_needed<big_endian>(c);
   return (0xdc00 <= c && c <= 0xdfff);
 }
 
-simdutf_really_inline constexpr bool high_surrogate(char16_t c) {
+simdutf_unused simdutf_really_inline constexpr bool high_surrogate(char16_t c) {
   return (0xd800 <= c && c <= 0xdbff);
-}
-
-simdutf_really_inline constexpr bool low_surrogate(char16_t c) {
-  return (0xdc00 <= c && c <= 0xdfff);
 }
 
 template <endianness big_endian>
@@ -2363,16 +2730,16 @@ simdutf_constexpr23 result convert_with_errors(InputPtr data, size_t len,
         ::memcpy(&v3, data + pos + 8, sizeof(uint64_t));
         ::memcpy(&v4, data + pos + 12, sizeof(uint64_t));
 
-        if simdutf_constexpr (!match_system(big_endian)) {
+        if constexpr (!match_system(big_endian)) {
           v1 = (v1 >> 8) | (v1 << (64 - 8));
         }
-        if simdutf_constexpr (!match_system(big_endian)) {
+        if constexpr (!match_system(big_endian)) {
           v2 = (v2 >> 8) | (v2 << (64 - 8));
         }
-        if simdutf_constexpr (!match_system(big_endian)) {
+        if constexpr (!match_system(big_endian)) {
           v3 = (v3 >> 8) | (v3 << (64 - 8));
         }
-        if simdutf_constexpr (!match_system(big_endian)) {
+        if constexpr (!match_system(big_endian)) {
           v4 = (v4 >> 8) | (v4 << (64 - 8));
         }
 
@@ -2587,6 +2954,8 @@ simdutf_constexpr23 size_t convert_valid(const char16_t *data, size_t len,
 #ifndef SIMDUTF_UTF16_TO_UTF8_H
 #define SIMDUTF_UTF16_TO_UTF8_H
 
+#include <cstring>
+
 namespace simdutf {
 namespace scalar {
 namespace {
@@ -2611,7 +2980,7 @@ simdutf_constexpr23 size_t convert(InputPtr data, size_t len,
                             // they are ascii
         uint64_t v;
         ::memcpy(&v, data + pos, sizeof(uint64_t));
-        if simdutf_constexpr (!match_system(big_endian)) {
+        if constexpr (!match_system(big_endian)) {
           v = (v >> 8) | (v << (64 - 8));
         }
         if ((v & 0xFF80FF80FF80FF80) == 0) {
@@ -2701,7 +3070,7 @@ simdutf_constexpr23 full_result convert_with_errors(InputPtr data, size_t len,
                             // they are ascii
         uint64_t v;
         ::memcpy(&v, data + pos, sizeof(uint64_t));
-        if simdutf_constexpr (!match_system(big_endian))
+        if constexpr (!match_system(big_endian))
           v = (v >> 8) | (v << (64 - 8));
         if ((v & 0xFF80FF80FF80FF80) == 0) {
           size_t final_pos = pos + 4;
@@ -2792,6 +3161,152 @@ inline result simple_convert_with_errors(const char16_t *buf, size_t len,
   return convert_with_errors<big_endian, false>(buf, len, utf8_output, 0);
 }
 
+template <endianness big_endian>
+simdutf_constexpr23 size_t convert_with_replacement(const char16_t *data,
+                                                    size_t len,
+                                                    char *utf8_output) {
+  size_t pos = 0;
+  char *start = utf8_output;
+  while (pos < len) {
+#if SIMDUTF_CPLUSPLUS23
+    if !consteval
+#endif
+    {
+      // try to convert the next block of 8 bytes
+      if (pos + 4 <= len) { // if it is safe to read 8 more bytes, check that
+                            // they are ascii
+        uint64_t v;
+        ::memcpy(&v, data + pos, sizeof(uint64_t));
+        if constexpr (!match_system(big_endian)) {
+          v = (v >> 8) | (v << (64 - 8));
+        }
+        if ((v & 0xFF80FF80FF80FF80) == 0) {
+          size_t final_pos = pos + 4;
+          while (pos < final_pos) {
+            *utf8_output++ = !match_system(big_endian)
+                                 ? char(u16_swap_bytes(data[pos]))
+                                 : char(data[pos]);
+            pos++;
+          }
+          continue;
+        }
+      }
+    }
+    uint16_t word =
+        !match_system(big_endian) ? u16_swap_bytes(data[pos]) : data[pos];
+    if ((word & 0xFF80) == 0) {
+      // will generate one UTF-8 bytes
+      *utf8_output++ = char(word);
+      pos++;
+    } else if ((word & 0xF800) == 0) {
+      // will generate two UTF-8 bytes
+      // we have 0b110XXXXX 0b10XXXXXX
+      *utf8_output++ = char((word >> 6) | 0b11000000);
+      *utf8_output++ = char((word & 0b111111) | 0b10000000);
+      pos++;
+    } else if ((word & 0xF800) != 0xD800) {
+      // will generate three UTF-8 bytes
+      // we have 0b1110XXXX 0b10XXXXXX 0b10XXXXXX
+      *utf8_output++ = char((word >> 12) | 0b11100000);
+      *utf8_output++ = char(((word >> 6) & 0b111111) | 0b10000000);
+      *utf8_output++ = char((word & 0b111111) | 0b10000000);
+      pos++;
+    } else {
+      // surrogate range
+      uint16_t diff = uint16_t(word - 0xD800);
+      if (diff <= 0x3FF && pos + 1 < len) {
+        // high surrogate, check for valid pair
+        uint16_t next_word = !match_system(big_endian)
+                                 ? u16_swap_bytes(data[pos + 1])
+                                 : data[pos + 1];
+        uint16_t diff2 = uint16_t(next_word - 0xDC00);
+        if (diff2 <= 0x3FF) {
+          // valid surrogate pair
+          uint32_t value = (diff << 10) + diff2 + 0x10000;
+          // will generate four UTF-8 bytes
+          *utf8_output++ = char((value >> 18) | 0b11110000);
+          *utf8_output++ = char(((value >> 12) & 0b111111) | 0b10000000);
+          *utf8_output++ = char(((value >> 6) & 0b111111) | 0b10000000);
+          *utf8_output++ = char((value & 0b111111) | 0b10000000);
+          pos += 2;
+          continue;
+        }
+      }
+      // unpaired surrogate: replace with U+FFFD (0xEF 0xBF 0xBD)
+      *utf8_output++ = char(0xef);
+      *utf8_output++ = char(0xbf);
+      *utf8_output++ = char(0xbd);
+      pos++;
+    }
+  }
+  return utf8_output - start;
+}
+
+template <endianness big_endian, typename InputPtr, typename OutputPtr>
+#if SIMDUTF_CPLUSPLUS20
+  requires(simdutf::detail::indexes_into_utf16<InputPtr> &&
+           simdutf::detail::index_assignable_from_char<OutputPtr>)
+#endif
+simdutf_constexpr23 full_result convert_with_replacement_safe(
+    InputPtr data, size_t len, OutputPtr utf8_output, size_t utf8_len) {
+  if (len == 0) {
+    return full_result(error_code::SUCCESS, 0, 0);
+  }
+  if (utf8_len == 0) {
+    return full_result(error_code::OUTPUT_BUFFER_TOO_SMALL, 0, 0);
+  }
+
+  size_t input_count = 0;
+  size_t output_count = 0;
+  while (input_count < len) {
+    full_result r = convert_with_errors<big_endian, true>(
+        data + input_count, len - input_count, utf8_output + output_count,
+        utf8_len - output_count);
+    input_count += r.input_count;
+    output_count += r.output_count;
+
+    if (r.error == error_code::SUCCESS) {
+      return full_result(error_code::SUCCESS, input_count, output_count);
+    }
+
+    if (r.error == error_code::OUTPUT_BUFFER_TOO_SMALL) {
+      if (utf8_len - output_count < 3) {
+        return full_result(r.error, input_count, output_count);
+      }
+
+      uint16_t word = !match_system(big_endian)
+                          ? u16_swap_bytes(data[input_count])
+                          : data[input_count];
+      bool unpaired = (word & 0xfc00) == 0xdc00;
+      if ((word & 0xfc00) == 0xd800) {
+        if (input_count + 1 == len) {
+          unpaired = true;
+        } else {
+          const uint16_t next_word = !match_system(big_endian)
+                                         ? u16_swap_bytes(data[input_count + 1])
+                                         : data[input_count + 1];
+          unpaired = (next_word & 0xfc00) != 0xdc00;
+        }
+      }
+      if (!unpaired) {
+        return full_result(r.error, input_count, output_count);
+      }
+    } else if (r.error != error_code::SURROGATE) {
+      return full_result(r.error, input_count, output_count);
+    }
+
+    if (utf8_len - output_count < 3) {
+      return full_result(error_code::OUTPUT_BUFFER_TOO_SMALL, input_count,
+                         output_count);
+    }
+    utf8_output[output_count++] = char(0xef);
+    utf8_output[output_count++] = char(0xbf);
+    utf8_output[output_count++] = char(0xbd);
+    input_count++;
+  }
+  return full_result(error_code::SUCCESS, input_count, output_count);
+}
+
 } // namespace utf16_to_utf8
 } // unnamed namespace
 } // namespace scalar
@@ -2802,6 +3317,8 @@ inline result simple_convert_with_errors(const char16_t *buf, size_t len,
 /* begin file include/simdutf/scalar/utf16_to_utf8/valid_utf16_to_utf8.h */
 #ifndef SIMDUTF_VALID_UTF16_TO_UTF8_H
 #define SIMDUTF_VALID_UTF16_TO_UTF8_H
+
+#include <cstring>
 
 namespace simdutf {
 namespace scalar {
@@ -2827,7 +3344,7 @@ simdutf_constexpr23 size_t convert_valid(InputPtr data, size_t len,
                             // they are ascii
         uint64_t v;
         ::memcpy(&v, data + pos, sizeof(uint64_t));
-        if simdutf_constexpr (!match_system(big_endian)) {
+        if constexpr (!match_system(big_endian)) {
           v = (v >> 8) | (v << (64 - 8));
         }
         if ((v & 0xFF80FF80FF80FF80) == 0) {
@@ -2980,6 +3497,8 @@ utf16_length_from_utf32(const char32_t *p, size_t len) {
 #ifndef SIMDUTF_UTF32_TO_LATIN1_H
 #define SIMDUTF_UTF32_TO_LATIN1_H
 
+#include <cstring>
+
 namespace simdutf {
 namespace scalar {
 namespace {
@@ -3049,6 +3568,8 @@ inline simdutf_constexpr23 result convert_with_errors(const char32_t *data,
 /* begin file include/simdutf/scalar/utf32_to_latin1/valid_utf32_to_latin1.h */
 #ifndef SIMDUTF_VALID_UTF32_TO_LATIN1_H
 #define SIMDUTF_VALID_UTF32_TO_LATIN1_H
+
+#include <cstring>
 
 namespace simdutf {
 namespace scalar {
@@ -3147,7 +3668,7 @@ simdutf_constexpr23 size_t convert(const char32_t *data, size_t len,
       word -= 0x10000;
       uint16_t high_surrogate = uint16_t(0xD800 + (word >> 10));
       uint16_t low_surrogate = uint16_t(0xDC00 + (word & 0x3FF));
-      if simdutf_constexpr (!match_system(big_endian)) {
+      if constexpr (!match_system(big_endian)) {
         high_surrogate = u16_swap_bytes(high_surrogate);
         low_surrogate = u16_swap_bytes(low_surrogate);
       }
@@ -3182,7 +3703,7 @@ simdutf_constexpr23 result convert_with_errors(const char32_t *data, size_t len,
       word -= 0x10000;
       uint16_t high_surrogate = uint16_t(0xD800 + (word >> 10));
       uint16_t low_surrogate = uint16_t(0xDC00 + (word & 0x3FF));
-      if simdutf_constexpr (!match_system(big_endian)) {
+      if constexpr (!match_system(big_endian)) {
         high_surrogate = u16_swap_bytes(high_surrogate);
         low_surrogate = u16_swap_bytes(low_surrogate);
       }
@@ -3228,7 +3749,7 @@ simdutf_constexpr23 size_t convert_valid(const char32_t *data, size_t len,
       word -= 0x10000;
       uint16_t high_surrogate = uint16_t(0xD800 + (word >> 10));
       uint16_t low_surrogate = uint16_t(0xDC00 + (word & 0x3FF));
-      if simdutf_constexpr (!match_system(big_endian)) {
+      if constexpr (!match_system(big_endian)) {
         high_surrogate = u16_swap_bytes(high_surrogate);
         low_surrogate = u16_swap_bytes(low_surrogate);
       }
@@ -3250,6 +3771,8 @@ simdutf_constexpr23 size_t convert_valid(const char32_t *data, size_t len,
 /* begin file include/simdutf/scalar/utf32_to_utf8/utf32_to_utf8.h */
 #ifndef SIMDUTF_UTF32_TO_UTF8_H
 #define SIMDUTF_UTF32_TO_UTF8_H
+
+#include <cstring>
 
 namespace simdutf {
 namespace scalar {
@@ -3395,6 +3918,8 @@ simdutf_constexpr23 result convert_with_errors(InputPtr data, size_t len,
 #ifndef SIMDUTF_VALID_UTF32_TO_UTF8_H
 #define SIMDUTF_VALID_UTF32_TO_UTF8_H
 
+#include <cstring>
+
 namespace simdutf {
 namespace scalar {
 namespace {
@@ -3469,6 +3994,8 @@ simdutf_constexpr23 size_t convert_valid(InputPtr data, size_t len,
 #ifndef SIMDUTF_UTF8_H
 #define SIMDUTF_UTF8_H
 
+#include <cstring>
+
 namespace simdutf {
 namespace scalar {
 namespace {
@@ -3523,7 +4050,7 @@ simdutf_constexpr23 simdutf_warn_unused bool validate(BytePtr data,
       }
       // range check
       code_point = (byte & 0b00011111) << 6 | (data[pos + 1] & 0b00111111);
-      if ((code_point < 0x80) || (0x7ff < code_point)) {
+      if (code_point < 0x80) {
         return false;
       }
     } else if ((byte & 0b11110000) == 0b11100000) {
@@ -3541,7 +4068,7 @@ simdutf_constexpr23 simdutf_warn_unused bool validate(BytePtr data,
       code_point = (byte & 0b00001111) << 12 |
                    (data[pos + 1] & 0b00111111) << 6 |
                    (data[pos + 2] & 0b00111111);
-      if ((code_point < 0x800) || (0xffff < code_point) ||
+      if ((code_point < 0x800) ||
           (0xd7ff < code_point && code_point < 0xe000)) {
         return false;
       }
@@ -3622,7 +4149,7 @@ validate_with_errors(BytePtr data, size_t len) noexcept {
       }
       // range check
       code_point = (byte & 0b00011111) << 6 | (data[pos + 1] & 0b00111111);
-      if ((code_point < 0x80) || (0x7ff < code_point)) {
+      if (code_point < 0x80) {
         return result(error_code::OVERLONG, pos);
       }
     } else if ((byte & 0b11110000) == 0b11100000) {
@@ -3640,7 +4167,7 @@ validate_with_errors(BytePtr data, size_t len) noexcept {
       code_point = (byte & 0b00001111) << 12 |
                    (data[pos + 1] & 0b00111111) << 6 |
                    (data[pos + 2] & 0b00111111);
-      if ((code_point < 0x800) || (0xffff < code_point)) {
+      if (code_point < 0x800) {
         return result(error_code::OVERLONG, pos);
       }
       if (0xd7ff < code_point && code_point < 0xe000) {
@@ -3692,7 +4219,8 @@ validate_with_errors(const char *buf, size_t len) noexcept {
 // errors from there Used to pinpoint the location of an error when an invalid
 // chunk is detected We assume that the stream starts with a leading byte, and
 // to check that it is the case, we ask that you pass a pointer to the start of
-// the stream (start).
+// the stream (start). Note that the resulting count is underflowed if an error
+// is encountered in the rewinded segment.
 inline simdutf_warn_unused result rewind_and_validate_with_errors(
     const char *start, const char *buf, size_t len) noexcept {
   // First check that we start with a leading byte
@@ -3712,7 +4240,203 @@ inline simdutf_warn_unused result rewind_and_validate_with_errors(
   }
 
   result res = validate_with_errors(buf, len + extra_len);
-  res.count -= extra_len;
+  res.count -= extra_len; // Might underflow
+  return res;
+}
+
+// credit: based on code from Google Fuchsia (Apache Licensed)
+template <class BytePtr>
+simdutf_constexpr23 simdutf_warn_unused utf8_result
+validate_with_counts(BytePtr data, size_t len) noexcept {
+  static_assert(
+      std::is_same<typename std::decay<decltype(*data)>::type, uint8_t>::value,
+      "dereferencing the data pointer must result in a uint8_t");
+  size_t pos = 0;
+  uint32_t code_point = 0;
+  size_t continuations = 0;
+  size_t four_byte = 0;
+  while (pos < len) {
+    // std::memcpy is not usable during constant evaluation, so the block-wise
+    // ASCII fast path is restricted to run time, like in validate() above.
+#if SIMDUTF_CPLUSPLUS23
+    if !consteval
+#endif
+    { // check if the next 16 bytes are ascii.
+      const size_t next_ascii_pos = pos + 16;
+      if (next_ascii_pos <= len) { // if it is safe to read 16 more bytes, check
+                                   // that they are ascii
+        uint64_t v1{};
+        std::memcpy(&v1, data + pos, sizeof(uint64_t));
+        uint64_t v2{};
+        std::memcpy(&v2, data + pos + sizeof(uint64_t), sizeof(uint64_t));
+        uint64_t v{v1 | v2};
+        if ((v & 0x8080808080808080) == 0) {
+          pos = next_ascii_pos;
+          continue;
+        }
+      }
+    }
+
+    size_t next_pos;
+    unsigned char byte = data[pos];
+
+    while (byte < 0b10000000) {
+      if (++pos == len) {
+        return utf8_result(error_code::SUCCESS, pos, continuations, four_byte);
+      }
+      byte = data[pos];
+    }
+
+    if ((byte & 0b11100000) == 0b11000000) {
+      next_pos = pos + 2;
+      if (next_pos > len) {
+        return utf8_result(error_code::TOO_SHORT, pos, continuations,
+                           four_byte);
+      }
+      if ((data[pos + 1] & 0b11000000) != 0b10000000) {
+        return utf8_result(error_code::TOO_SHORT, pos, continuations,
+                           four_byte);
+      }
+      // range check
+      code_point = (byte & 0b00011111) << 6 | (data[pos + 1] & 0b00111111);
+      if (code_point < 0x80) {
+        return utf8_result(error_code::OVERLONG, pos, continuations, four_byte);
+      }
+      continuations += 1;
+    } else if ((byte & 0b11110000) == 0b11100000) {
+      next_pos = pos + 3;
+      if (next_pos > len) {
+        return utf8_result(error_code::TOO_SHORT, pos, continuations,
+                           four_byte);
+      }
+      if ((data[pos + 1] & 0b11000000) != 0b10000000) {
+        return utf8_result(error_code::TOO_SHORT, pos, continuations,
+                           four_byte);
+      }
+      if ((data[pos + 2] & 0b11000000) != 0b10000000) {
+        return utf8_result(error_code::TOO_SHORT, pos, continuations,
+                           four_byte);
+      }
+      // range check
+      code_point = (byte & 0b00001111) << 12 |
+                   (data[pos + 1] & 0b00111111) << 6 |
+                   (data[pos + 2] & 0b00111111);
+      if (code_point < 0x800) {
+        return utf8_result(error_code::OVERLONG, pos, continuations, four_byte);
+      } else if (0xd7ff < code_point && code_point < 0xe000) {
+        return utf8_result(error_code::SURROGATE, pos, continuations,
+                           four_byte);
+      }
+      continuations += 2;
+    } else if ((byte & 0b11111000) == 0b11110000) { // 0b11110000
+      next_pos = pos + 4;
+      if (next_pos > len) {
+        return utf8_result(error_code::TOO_SHORT, pos, continuations,
+                           four_byte);
+      }
+      if ((data[pos + 1] & 0b11000000) != 0b10000000) {
+        return utf8_result(error_code::TOO_SHORT, pos, continuations,
+                           four_byte);
+      }
+      if ((data[pos + 2] & 0b11000000) != 0b10000000) {
+        return utf8_result(error_code::TOO_SHORT, pos, continuations,
+                           four_byte);
+      }
+      if ((data[pos + 3] & 0b11000000) != 0b10000000) {
+        return utf8_result(error_code::TOO_SHORT, pos, continuations,
+                           four_byte);
+      }
+      // range check
+      code_point =
+          (byte & 0b00000111) << 18 | (data[pos + 1] & 0b00111111) << 12 |
+          (data[pos + 2] & 0b00111111) << 6 | (data[pos + 3] & 0b00111111);
+      if (code_point <= 0xffff) {
+        return utf8_result(error_code::OVERLONG, pos, continuations, four_byte);
+      } else if (0x10ffff < code_point) {
+        return utf8_result(error_code::TOO_LARGE, pos, continuations,
+                           four_byte);
+      }
+      continuations += 3;
+      four_byte += 1;
+    } else {
+      // Continuation byte or invalid header byte
+      if ((byte & 0b11000000) == 0b10000000) {
+        return utf8_result(error_code::TOO_LONG, pos, continuations, four_byte);
+      } else {
+        return utf8_result(error_code::HEADER_BITS, pos, continuations,
+                           four_byte);
+      }
+    }
+    pos = next_pos;
+  }
+  return utf8_result(error_code::SUCCESS, pos, continuations, four_byte);
+}
+
+simdutf_really_inline simdutf_warn_unused utf8_result
+validate_with_counts(const char *buf, size_t len) noexcept {
+  return validate_with_counts(reinterpret_cast<const uint8_t *>(buf), len);
+}
+
+// Finds the previous leading byte starting backward from buf and validates from
+// there on out while counting continuation bytes and 4-byte leads. Used to
+// pinpoint the location of an error when an invalid chunk is detected. We check
+// that the stream starts with a leading byte with the passed pointer to the
+// start of the stream (start).
+//
+// All three fields of the result are relative to buf. The bytes we rewind over
+// sit in a block the caller has already counted, so their contribution is
+// subtracted back out at the end. When the error lies inside the rewound
+// region, those three subtractions underflow. That is intended, not an
+// oversight: the caller adds the offset of buf and the counts of the preceding
+// blocks, which include the rewound bytes, and the unsigned wraparound cancels
+// exactly, leaving the correct absolute values.
+inline simdutf_warn_unused utf8_result rewind_and_validate_with_counts(
+    const char *start, const char *buf, size_t len) noexcept {
+  // First check that we start with a leading byte
+  if ((*start & 0b11000000) == 0b10000000) {
+    return utf8_result(error_code::TOO_LONG, 0, 0, 0);
+  }
+  // If this is the start of the buffer, we don't need to rewind to check the
+  // previous chunk.
+  if (start == buf) {
+    return validate_with_counts(buf, len);
+  }
+  // As this isn't the start of the buffer, the error might be in the previous
+  // chunk. So we backtrack and also need to avoid double counting.
+  size_t extra_len{0};
+  size_t extra_continuations{0};
+  size_t extra_four_bytes{0};
+  // Four steps are enough. Everything before buf has already validated, so at
+  // most three continuation bytes can precede it, from a four-byte sequence
+  // ending exactly on the boundary; the fourth step then lands on its leading
+  // byte. Note that the sibling rewind_and_validate_with_errors needs five
+  // steps only because it tests the byte before stepping back, whereas we step
+  // back first. Callers pass a block boundary at least 64 bytes into the
+  // stream, so stepping back four bytes stays in bounds.
+  for (int i = 0; i < 4; i++) {
+    // We rewind at least one byte to find the actual previous leading byte.
+    // We do so to backtrack into the last chunk in case the utf8 error happened
+    // there already.
+    buf--;
+    unsigned char byte = *buf;
+    extra_len++;
+
+    if (byte >= 0b10000000) {
+      if (byte >= 0b11110000) {
+        extra_four_bytes += 1;
+      } else if ((int8_t)byte < -65 + 1) {
+        extra_continuations += 1;
+      }
+    }
+    if ((byte & 0b11000000) != 0b10000000) {
+      break;
+    }
+  }
+
+  utf8_result res = validate_with_counts(buf, len + extra_len);
+  res.input_count -= extra_len;
+  res.continuation_count -= extra_continuations;
+  res.four_byte_count -= extra_four_bytes;
   return res;
 }
 
@@ -3796,6 +4520,8 @@ trim_partial_utf8(InputPtr input, size_t length) {
 /* begin file include/simdutf/scalar/utf8_to_latin1/utf8_to_latin1.h */
 #ifndef SIMDUTF_UTF8_TO_LATIN1_H
 #define SIMDUTF_UTF8_TO_LATIN1_H
+
+#include <cstring>
 
 namespace simdutf {
 namespace scalar {
@@ -4024,6 +4750,8 @@ inline result rewind_and_convert_with_errors(size_t prior_bytes,
 #ifndef SIMDUTF_VALID_UTF8_TO_LATIN1_H
 #define SIMDUTF_VALID_UTF8_TO_LATIN1_H
 
+#include <cstring>
+
 namespace simdutf {
 namespace scalar {
 namespace {
@@ -4113,6 +4841,8 @@ simdutf_constexpr23 size_t convert_valid(InputPtr data, size_t len,
 #ifndef SIMDUTF_UTF8_TO_UTF16_H
 #define SIMDUTF_UTF8_TO_UTF16_H
 
+#include <cstring>
+
 namespace simdutf {
 namespace scalar {
 namespace {
@@ -4171,10 +4901,10 @@ simdutf_constexpr23 size_t convert(InputPtr data, size_t len,
       // range check
       uint32_t code_point =
           (leading_byte & 0b00011111) << 6 | (data[pos + 1] & 0b00111111);
-      if (code_point < 0x80 || 0x7ff < code_point) {
+      if (code_point < 0x80) {
         return 0;
       }
-      if simdutf_constexpr (!match_system(big_endian)) {
+      if constexpr (!match_system(big_endian)) {
         code_point = uint32_t(u16_swap_bytes(uint16_t(code_point)));
       }
       *utf16_output++ = char16_t(code_point);
@@ -4196,11 +4926,10 @@ simdutf_constexpr23 size_t convert(InputPtr data, size_t len,
       uint32_t code_point = (leading_byte & 0b00001111) << 12 |
                             (data[pos + 1] & 0b00111111) << 6 |
                             (data[pos + 2] & 0b00111111);
-      if (code_point < 0x800 || 0xffff < code_point ||
-          (0xd7ff < code_point && code_point < 0xe000)) {
+      if (code_point < 0x800 || (0xd7ff < code_point && code_point < 0xe000)) {
         return 0;
       }
-      if simdutf_constexpr (!match_system(big_endian)) {
+      if constexpr (!match_system(big_endian)) {
         code_point = uint32_t(u16_swap_bytes(uint16_t(code_point)));
       }
       *utf16_output++ = char16_t(code_point);
@@ -4229,9 +4958,12 @@ simdutf_constexpr23 size_t convert(InputPtr data, size_t len,
         return 0;
       }
       code_point -= 0x10000;
-      uint16_t high_surrogate = uint16_t(0xD800 + (code_point >> 10));
+      // The mask is a no-op (code_point < 0x100000). It stops clang 18's SLP
+      // vectorizer on RISC-V V from narrowing code_point to 16 bits before
+      // the shift, which drops bits 16-19 of the code point.
+      uint16_t high_surrogate = uint16_t(0xD800 + ((code_point >> 10) & 0x3FF));
       uint16_t low_surrogate = uint16_t(0xDC00 + (code_point & 0x3FF));
-      if simdutf_constexpr (!match_system(big_endian)) {
+      if constexpr (!match_system(big_endian)) {
         high_surrogate = u16_swap_bytes(high_surrogate);
         low_surrogate = u16_swap_bytes(low_surrogate);
       }
@@ -4298,10 +5030,10 @@ simdutf_constexpr23 result convert_with_errors(InputPtr data, size_t len,
       // range check
       uint32_t code_point = (leading_byte & 0b00011111) << 6 |
                             (uint8_t(data[pos + 1]) & 0b00111111);
-      if (code_point < 0x80 || 0x7ff < code_point) {
+      if (code_point < 0x80) {
         return result(error_code::OVERLONG, pos);
       }
-      if simdutf_constexpr (!match_system(big_endian)) {
+      if constexpr (!match_system(big_endian)) {
         code_point = uint32_t(u16_swap_bytes(uint16_t(code_point)));
       }
       *utf16_output++ = char16_t(code_point);
@@ -4323,13 +5055,13 @@ simdutf_constexpr23 result convert_with_errors(InputPtr data, size_t len,
       uint32_t code_point = (leading_byte & 0b00001111) << 12 |
                             (uint8_t(data[pos + 1]) & 0b00111111) << 6 |
                             (uint8_t(data[pos + 2]) & 0b00111111);
-      if ((code_point < 0x800) || (0xffff < code_point)) {
+      if (code_point < 0x800) {
         return result(error_code::OVERLONG, pos);
       }
       if (0xd7ff < code_point && code_point < 0xe000) {
         return result(error_code::SURROGATE, pos);
       }
-      if simdutf_constexpr (!match_system(big_endian)) {
+      if constexpr (!match_system(big_endian)) {
         code_point = uint32_t(u16_swap_bytes(uint16_t(code_point)));
       }
       *utf16_output++ = char16_t(code_point);
@@ -4361,9 +5093,12 @@ simdutf_constexpr23 result convert_with_errors(InputPtr data, size_t len,
         return result(error_code::TOO_LARGE, pos);
       }
       code_point -= 0x10000;
-      uint16_t high_surrogate = uint16_t(0xD800 + (code_point >> 10));
+      // The mask is a no-op (code_point < 0x100000). It stops clang 18's SLP
+      // vectorizer on RISC-V V from narrowing code_point to 16 bits before
+      // the shift, which drops bits 16-19 of the code point.
+      uint16_t high_surrogate = uint16_t(0xD800 + ((code_point >> 10) & 0x3FF));
       uint16_t low_surrogate = uint16_t(0xDC00 + (code_point & 0x3FF));
-      if simdutf_constexpr (!match_system(big_endian)) {
+      if constexpr (!match_system(big_endian)) {
         high_surrogate = u16_swap_bytes(high_surrogate);
         low_surrogate = u16_swap_bytes(low_surrogate);
       }
@@ -4453,9 +5188,307 @@ inline result rewind_and_convert_with_errors(size_t prior_bytes,
 
 #endif
 /* end file include/simdutf/scalar/utf8_to_utf16/utf8_to_utf16.h */
+/* begin file include/simdutf/scalar/utf8_to_utf16/utf8_to_utf16_with_replacement.h */
+#ifndef SIMDUTF_UTF8_TO_UTF16_WITH_REPLACEMENT_H
+#define SIMDUTF_UTF8_TO_UTF16_WITH_REPLACEMENT_H
+
+#include <cstring>
+
+namespace simdutf {
+namespace scalar {
+namespace {
+namespace utf8_to_utf16 {
+
+// Pointer-like view so validate_with_counts can run during constant
+// evaluation, where reinterpret_cast from char* to uint8_t* is not allowed.
+// operator+ exists only for the runtime ASCII probe inside that function.
+template <typename InputPtr> struct utf8_byte_pointer {
+  InputPtr p;
+  simdutf_constexpr23 uint8_t operator*() const noexcept {
+    return uint8_t(static_cast<unsigned char>(*p));
+  }
+  simdutf_constexpr23 uint8_t operator[](size_t i) const noexcept {
+    return uint8_t(static_cast<unsigned char>(p[i]));
+  }
+  const uint8_t *operator+(size_t i) const noexcept {
+    return reinterpret_cast<const uint8_t *>(static_cast<const void *>(p + i));
+  }
+};
+
+// Byte length of one maximal subpart starting at ptr. n must be at least 1.
+// The validator reports the first byte of the ill-formed sequence.
+template <typename InputPtr>
+#if SIMDUTF_CPLUSPLUS20
+  requires simdutf::detail::indexes_into_byte_like<InputPtr>
+#endif
+simdutf_constexpr23 size_t maximal_subpart(InputPtr ptr, size_t n) noexcept {
+  const uint8_t b = uint8_t(static_cast<unsigned char>(ptr[0]));
+  size_t need;
+  uint8_t lo = 0x80;
+  uint8_t hi = 0xBF;
+  if (b < 0xC2) {
+    return 1; // ASCII is handled by the caller; continuation, C0, C1
+  } else if (b < 0xE0) {
+    need = 1;
+  } else if (b < 0xF0) {
+    need = 2;
+    if (b == 0xE0) {
+      lo = 0xA0;
+    } else if (b == 0xED) {
+      hi = 0x9F;
+    }
+  } else if (b < 0xF5) {
+    need = 3;
+    if (b == 0xF0) {
+      lo = 0x90;
+    } else if (b == 0xF4) {
+      hi = 0x8F;
+    }
+  } else {
+    return 1; // F5..FF
+  }
+  if (n < 2 || uint8_t(static_cast<unsigned char>(ptr[1])) < lo ||
+      uint8_t(static_cast<unsigned char>(ptr[1])) > hi) {
+    return 1;
+  }
+  size_t i = 2;
+  while (i <= need && i < n &&
+         (uint8_t(static_cast<unsigned char>(ptr[i])) & 0xC0) == 0x80) {
+    i++;
+  }
+  return i;
+}
+
+// WHATWG / Unicode substitution of maximal subparts. One U+FFFD per subpart.
+// `write == false` counts UTF-16 code units and does not store.
+template <endianness endian, bool write, bool record_error = false,
+          typename InputPtr>
+#if SIMDUTF_CPLUSPLUS20
+  requires simdutf::detail::indexes_into_byte_like<InputPtr>
+#endif
+simdutf_constexpr23 size_t
+transcode_with_replacement(InputPtr data, size_t len, char16_t *utf16_output,
+                           bool *saw_error = nullptr) noexcept {
+  size_t i = 0;
+  size_t written = 0;
+  uint32_t cp = 0;
+  size_t needed = 0;
+  size_t seen = 0;
+  uint8_t lo = 0x80;
+  uint8_t hi = 0xBF;
+  if constexpr (!record_error) {
+    (void)saw_error;
+  }
+  auto store = [&](uint32_t c) {
+    if (c >= 0x10000) {
+      c -= 0x10000;
+      // The mask is a no-op (c < 0x100000). It stops clang 18's SLP
+      // vectorizer on RISC-V V from narrowing c to 16 bits before
+      // the shift, which drops bits 16-19 of the code point.
+      const uint16_t high = uint16_t(0xD800 + ((c >> 10) & 0x3FF));
+      const uint16_t low = uint16_t(0xDC00 + (c & 0x3FF));
+      if constexpr (write) {
+        utf16_output[written] =
+            char16_t(scalar::utf16::swap_if_needed<endian>(high));
+        utf16_output[written + 1] =
+            char16_t(scalar::utf16::swap_if_needed<endian>(low));
+      }
+      written += 2;
+    } else {
+      if constexpr (write) {
+        utf16_output[written] =
+            char16_t(scalar::utf16::swap_if_needed<endian>(uint16_t(c)));
+      }
+      written += 1;
+    }
+  };
+  auto replace = [&]() {
+    if constexpr (record_error) {
+      *saw_error = true;
+    }
+    store(0xFFFD);
+  };
+  while (i < len) {
+    if (needed == 0 && i + 16 <= len) {
+#if SIMDUTF_CPLUSPLUS23
+      if !consteval
+#endif
+      {
+        uint64_t v1;
+        std::memcpy(&v1, data + i, sizeof(v1));
+        uint64_t v2;
+        std::memcpy(&v2, data + i + sizeof(v1), sizeof(v2));
+        if (((v1 | v2) & 0x8080808080808080ULL) == 0) {
+          for (size_t k = 0; k < 16; k++) {
+            store(uint8_t(static_cast<unsigned char>(data[i + k])));
+          }
+          i += 16;
+          continue;
+        }
+      }
+    }
+    if (needed == 0) {
+      while (i < len && uint8_t(static_cast<unsigned char>(data[i])) < 0x80) {
+        store(uint8_t(static_cast<unsigned char>(data[i])));
+        i++;
+      }
+      if (i == len) {
+        break;
+      }
+    }
+    const uint8_t b = uint8_t(static_cast<unsigned char>(data[i]));
+    if (needed == 0) {
+      i++;
+      lo = 0x80;
+      hi = 0xBF;
+      if (b < 0x80) {
+        store(b);
+      } else if (b <= 0xDF) {
+        if (b < 0xC2) {
+          replace();
+        } else {
+          needed = 1;
+          cp = b & 0x1F;
+        }
+      } else if (b <= 0xEF) {
+        if (b == 0xE0) {
+          lo = 0xA0;
+        } else if (b == 0xED) {
+          hi = 0x9F;
+        }
+        needed = 2;
+        cp = b & 0x0F;
+      } else if (b <= 0xF4) {
+        if (b == 0xF0) {
+          lo = 0x90;
+        } else if (b == 0xF4) {
+          hi = 0x8F;
+        }
+        needed = 3;
+        cp = b & 0x07;
+      } else {
+        replace();
+      }
+      continue;
+    }
+    if (b < lo || b > hi) {
+      needed = 0;
+      seen = 0;
+      cp = 0;
+      lo = 0x80;
+      hi = 0xBF;
+      replace();
+      continue;
+    }
+    i++;
+    lo = 0x80;
+    hi = 0xBF;
+    cp = (cp << 6) | uint32_t(b & 0x3F);
+    seen++;
+    if (seen == needed) {
+      store(cp);
+      needed = 0;
+      seen = 0;
+      cp = 0;
+    }
+  }
+  if (needed != 0) {
+    replace();
+  }
+  return written;
+}
+
+template <endianness endian, typename InputPtr>
+#if SIMDUTF_CPLUSPLUS20
+  requires simdutf::detail::indexes_into_byte_like<InputPtr>
+#endif
+simdutf_constexpr23 size_t convert_with_replacement(
+    InputPtr data, size_t len, char16_t *utf16_output) noexcept {
+  return transcode_with_replacement<endian, true>(data, len, utf16_output);
+}
+
+template <typename InputPtr>
+#if SIMDUTF_CPLUSPLUS20
+  requires simdutf::detail::indexes_into_byte_like<InputPtr>
+#endif
+simdutf_constexpr23 size_t count_with_replacement(InputPtr data,
+                                                  size_t len) noexcept {
+  return transcode_with_replacement<endianness::LITTLE, false>(data, len,
+                                                               nullptr);
+}
+
+template <typename InputPtr>
+#if SIMDUTF_CPLUSPLUS20
+  requires simdutf::detail::indexes_into_byte_like<InputPtr>
+#endif
+simdutf_constexpr23 size_t count_with_replacement(InputPtr data, size_t len,
+                                                  bool &saw_error) noexcept {
+  saw_error = false;
+  return transcode_with_replacement<endianness::LITTLE, false, true>(
+      data, len, nullptr, &saw_error);
+}
+
+template <typename InputPtr>
+#if SIMDUTF_CPLUSPLUS20
+  requires simdutf::detail::indexes_into_byte_like<InputPtr>
+#endif
+simdutf_constexpr23 utf8_to_utf16_result
+utf16_length_from_utf8_with_replacement(InputPtr data, size_t len) noexcept {
+  utf8_to_utf16_result out;
+  size_t pos = 0;
+  while (pos < len) {
+    utf8_result validation;
+#if SIMDUTF_CPLUSPLUS23
+    if consteval {
+      validation = scalar::utf8::validate_with_counts(
+          utf8_byte_pointer<InputPtr>{data + pos}, len - pos);
+    } else
+#endif
+    {
+      validation = scalar::utf8::validate_with_counts(
+          reinterpret_cast<const uint8_t *>(data + pos), len - pos);
+    }
+    if (validation.error == error_code::SUCCESS) {
+      out.count += validation.utf16_length();
+      return out;
+    }
+    if (validation.input_count >= len - pos) {
+      out.count += count_with_replacement(data + pos, len - pos);
+      out.more_errors = true;
+      if (out.error == error_code::SUCCESS) {
+        out.error = validation.error;
+      }
+      return out;
+    }
+    out.count += validation.utf16_length() + 1;
+    if (out.error == error_code::SUCCESS) {
+      out.error = validation.error;
+    }
+    const size_t err = pos + validation.input_count;
+    const size_t skip = maximal_subpart(data + err, len - err);
+    if (out.error_count < utf8_to_utf16_result::max_errors) {
+      out.error_offset[out.error_count] = err;
+      out.error_count += 1;
+    } else {
+      out.more_errors = true;
+    }
+    pos = err + skip;
+  }
+  return out;
+}
+
+} // namespace utf8_to_utf16
+} // unnamed namespace
+} // namespace scalar
+} // namespace simdutf
+
+#endif // SIMDUTF_UTF8_TO_UTF16_WITH_REPLACEMENT_H
+/* end file include/simdutf/scalar/utf8_to_utf16/utf8_to_utf16_with_replacement.h */
 /* begin file include/simdutf/scalar/utf8_to_utf16/valid_utf8_to_utf16.h */
 #ifndef SIMDUTF_VALID_UTF8_TO_UTF16_H
 #define SIMDUTF_VALID_UTF8_TO_UTF16_H
+
+#include <cstring>
 
 namespace simdutf {
 namespace scalar {
@@ -4507,7 +5540,7 @@ simdutf_constexpr23 size_t convert_valid(InputPtr data, size_t len,
       } // minimal bound checking
       uint16_t code_point = uint16_t(((leading_byte & 0b00011111) << 6) |
                                      (uint8_t(data[pos + 1]) & 0b00111111));
-      if simdutf_constexpr (!match_system(big_endian)) {
+      if constexpr (!match_system(big_endian)) {
         code_point = u16_swap_bytes(uint16_t(code_point));
       }
       *utf16_output++ = char16_t(code_point);
@@ -4522,7 +5555,7 @@ simdutf_constexpr23 size_t convert_valid(InputPtr data, size_t len,
           uint16_t(((leading_byte & 0b00001111) << 12) |
                    ((uint8_t(data[pos + 1]) & 0b00111111) << 6) |
                    (uint8_t(data[pos + 2]) & 0b00111111));
-      if simdutf_constexpr (!match_system(big_endian)) {
+      if constexpr (!match_system(big_endian)) {
         code_point = u16_swap_bytes(uint16_t(code_point));
       }
       *utf16_output++ = char16_t(code_point);
@@ -4537,9 +5570,12 @@ simdutf_constexpr23 size_t convert_valid(InputPtr data, size_t len,
                             ((uint8_t(data[pos + 2]) & 0b00111111) << 6) |
                             (uint8_t(data[pos + 3]) & 0b00111111);
       code_point -= 0x10000;
-      uint16_t high_surrogate = uint16_t(0xD800 + (code_point >> 10));
+      // The mask is a no-op (code_point < 0x100000). It stops clang 18's SLP
+      // vectorizer on RISC-V V from narrowing code_point to 16 bits before
+      // the shift, which drops bits 16-19 of the code point.
+      uint16_t high_surrogate = uint16_t(0xD800 + ((code_point >> 10) & 0x3FF));
       uint16_t low_surrogate = uint16_t(0xDC00 + (code_point & 0x3FF));
-      if simdutf_constexpr (!match_system(big_endian)) {
+      if constexpr (!match_system(big_endian)) {
         high_surrogate = u16_swap_bytes(high_surrogate);
         low_surrogate = u16_swap_bytes(low_surrogate);
       }
@@ -4564,6 +5600,8 @@ simdutf_constexpr23 size_t convert_valid(InputPtr data, size_t len,
 /* begin file include/simdutf/scalar/utf8_to_utf32/utf8_to_utf32.h */
 #ifndef SIMDUTF_UTF8_TO_UTF32_H
 #define SIMDUTF_UTF8_TO_UTF32_H
+
+#include <cstring>
 
 namespace simdutf {
 namespace scalar {
@@ -4617,7 +5655,7 @@ simdutf_constexpr23 size_t convert(InputPtr data, size_t len,
       // range check
       uint32_t code_point = (leading_byte & 0b00011111) << 6 |
                             (uint8_t(data[pos + 1]) & 0b00111111);
-      if (code_point < 0x80 || 0x7ff < code_point) {
+      if (code_point < 0x80) {
         return 0;
       }
       *utf32_output++ = char32_t(code_point);
@@ -4638,8 +5676,7 @@ simdutf_constexpr23 size_t convert(InputPtr data, size_t len,
       uint32_t code_point = (leading_byte & 0b00001111) << 12 |
                             (uint8_t(data[pos + 1]) & 0b00111111) << 6 |
                             (uint8_t(data[pos + 2]) & 0b00111111);
-      if (code_point < 0x800 || 0xffff < code_point ||
-          (0xd7ff < code_point && code_point < 0xe000)) {
+      if (code_point < 0x800 || (0xd7ff < code_point && code_point < 0xe000)) {
         return 0;
       }
       *utf32_output++ = char32_t(code_point);
@@ -4723,7 +5760,7 @@ simdutf_constexpr23 result convert_with_errors(InputPtr data, size_t len,
       // range check
       uint32_t code_point = (leading_byte & 0b00011111) << 6 |
                             (uint8_t(data[pos + 1]) & 0b00111111);
-      if (code_point < 0x80 || 0x7ff < code_point) {
+      if (code_point < 0x80) {
         return result(error_code::OVERLONG, pos);
       }
       *utf32_output++ = char32_t(code_point);
@@ -4744,7 +5781,7 @@ simdutf_constexpr23 result convert_with_errors(InputPtr data, size_t len,
       uint32_t code_point = (leading_byte & 0b00001111) << 12 |
                             (uint8_t(data[pos + 1]) & 0b00111111) << 6 |
                             (uint8_t(data[pos + 2]) & 0b00111111);
-      if (code_point < 0x800 || 0xffff < code_point) {
+      if (code_point < 0x800) {
         return result(error_code::OVERLONG, pos);
       }
       if (0xd7ff < code_point && code_point < 0xe000) {
@@ -4866,6 +5903,8 @@ inline result rewind_and_convert_with_errors(size_t prior_bytes,
 #ifndef SIMDUTF_VALID_UTF8_TO_UTF32_H
 #define SIMDUTF_VALID_UTF8_TO_UTF32_H
 
+#include <cstring>
+
 namespace simdutf {
 namespace scalar {
 namespace {
@@ -4953,70 +5992,6 @@ namespace simdutf {
 constexpr size_t default_line_length =
     76; ///< default line length for base64 encoding with lines
 
-#if SIMDUTF_FEATURE_DETECT_ENCODING
-/**
- * Autodetect the encoding of the input, a single encoding is recommended.
- * E.g., the function might return simdutf::encoding_type::UTF8,
- * simdutf::encoding_type::UTF16_LE, simdutf::encoding_type::UTF16_BE, or
- * simdutf::encoding_type::UTF32_LE.
- *
- * @param input the string to analyze.
- * @param length the length of the string in bytes.
- * @return the detected encoding type
- */
-simdutf_warn_unused simdutf::encoding_type
-autodetect_encoding(const char *input, size_t length) noexcept;
-simdutf_really_inline simdutf_warn_unused simdutf::encoding_type
-autodetect_encoding(const uint8_t *input, size_t length) noexcept {
-  return autodetect_encoding(reinterpret_cast<const char *>(input), length);
-}
-  #if SIMDUTF_SPAN
-/**
- * Autodetect the encoding of the input, a single encoding is recommended.
- * E.g., the function might return simdutf::encoding_type::UTF8,
- * simdutf::encoding_type::UTF16_LE, simdutf::encoding_type::UTF16_BE, or
- * simdutf::encoding_type::UTF32_LE.
- *
- * @param input the string to analyze. can be a anything span-like that has a
- * data() and size() that points to character data: std::string,
- * std::string_view, std::vector<char>, std::span<const std::byte> etc.
- * @return the detected encoding type
- */
-simdutf_really_inline simdutf_warn_unused simdutf::encoding_type
-autodetect_encoding(
-    const detail::input_span_of_byte_like auto &input) noexcept {
-  return autodetect_encoding(reinterpret_cast<const char *>(input.data()),
-                             input.size());
-}
-  #endif // SIMDUTF_SPAN
-
-/**
- * Autodetect the possible encodings of the input in one pass.
- * E.g., if the input might be UTF-16LE or UTF-8, this function returns
- * the value (simdutf::encoding_type::UTF8 | simdutf::encoding_type::UTF16_LE).
- *
- * Overridden by each implementation.
- *
- * @param input the string to analyze.
- * @param length the length of the string in bytes.
- * @return the detected encoding type
- */
-simdutf_warn_unused int detect_encodings(const char *input,
-                                         size_t length) noexcept;
-simdutf_really_inline simdutf_warn_unused int
-detect_encodings(const uint8_t *input, size_t length) noexcept {
-  return detect_encodings(reinterpret_cast<const char *>(input), length);
-}
-  #if SIMDUTF_SPAN
-simdutf_really_inline simdutf_warn_unused int
-detect_encodings(const detail::input_span_of_byte_like auto &input) noexcept {
-  return detect_encodings(reinterpret_cast<const char *>(input.data()),
-                          input.size());
-}
-  #endif // SIMDUTF_SPAN
-#endif   // SIMDUTF_FEATURE_DETECT_ENCODING
-
-#if SIMDUTF_FEATURE_UTF8 || SIMDUTF_FEATURE_DETECT_ENCODING
 /**
  * Validate the UTF-8 string. This function may be best when you expect
  * the input to be almost always valid. Otherwise, consider using
@@ -5044,9 +6019,7 @@ validate_utf8(const detail::input_span_of_byte_like auto &input) noexcept {
   }
 }
   #endif // SIMDUTF_SPAN
-#endif   // SIMDUTF_FEATURE_UTF8 || SIMDUTF_FEATURE_DETECT_ENCODING
 
-#if SIMDUTF_FEATURE_UTF8
 /**
  * Validate the UTF-8 string and stop on error.
  *
@@ -5077,3508 +6050,44 @@ validate_utf8_with_errors(
   }
 }
   #endif // SIMDUTF_SPAN
-#endif   // SIMDUTF_FEATURE_UTF8
 
-#if SIMDUTF_FEATURE_ASCII
 /**
- * Validate the ASCII string.
+ * Validate the UTF-8 string and stop on error, while counting the number of
+ * continuation bytes and of four-byte sequences in the valid prefix.
  *
  * Overridden by each implementation.
  *
- * @param buf the ASCII string to validate.
- * @param len the length of the string in bytes.
- * @return true if and only if the string is valid ASCII.
- */
-simdutf_warn_unused bool validate_ascii(const char *buf, size_t len) noexcept;
-  #if SIMDUTF_SPAN
-simdutf_really_inline simdutf_warn_unused simdutf_constexpr23 bool
-validate_ascii(const detail::input_span_of_byte_like auto &input) noexcept {
-    #if SIMDUTF_CPLUSPLUS23
-  if consteval {
-    return scalar::ascii::validate(
-        detail::constexpr_cast_ptr<std::uint8_t>(input.data()), input.size());
-  } else
-    #endif
-  {
-    return validate_ascii(reinterpret_cast<const char *>(input.data()),
-                          input.size());
-  }
-}
-  #endif // SIMDUTF_SPAN
-
-/**
- * Validate the ASCII string and stop on error. It might be faster than
- * validate_utf8 when an error is expected to occur early.
+ * These two counts are enough to derive, without a second pass over the input,
+ * both the number of code points (input_count - continuation_count) and the
+ * number of UTF-16 code units (input_count - continuation_count +
+ * four_byte_count) of the valid prefix. The utf32_length() and utf16_length()
+ * helpers return them.
  *
- * Overridden by each implementation.
- *
- * @param buf the ASCII string to validate.
+ * @param buf the UTF-8 string to validate.
  * @param len the length of the string in bytes.
- * @return a result pair struct (of type simdutf::result containing the two
- * fields error and count) with an error code and either position of the error
- * (in the input in code units) if any, or the number of code units validated if
- * successful.
+ * @return a utf8_result struct with an error code, the number of bytes in the
+ * valid prefix (input_count), and the counts of continuation bytes and of
+ * four-byte sequences within it.
  */
-simdutf_warn_unused result validate_ascii_with_errors(const char *buf,
-                                                      size_t len) noexcept;
+simdutf_warn_unused utf8_result validate_utf8_with_counts(const char *buf,
+                                                          size_t len) noexcept;
   #if SIMDUTF_SPAN
-simdutf_really_inline simdutf_warn_unused simdutf_constexpr23 result
-validate_ascii_with_errors(
+simdutf_really_inline simdutf_constexpr23 simdutf_warn_unused utf8_result
+validate_utf8_with_counts(
     const detail::input_span_of_byte_like auto &input) noexcept {
     #if SIMDUTF_CPLUSPLUS23
   if consteval {
-    return scalar::ascii::validate_with_errors(
-        detail::constexpr_cast_ptr<std::uint8_t>(input.data()), input.size());
+    return scalar::utf8::validate_with_counts(
+        detail::constexpr_cast_ptr<uint8_t>(input.data()), input.size());
   } else
     #endif
   {
-    return validate_ascii_with_errors(
+    return validate_utf8_with_counts(
         reinterpret_cast<const char *>(input.data()), input.size());
   }
 }
   #endif // SIMDUTF_SPAN
-#endif   // SIMDUTF_FEATURE_ASCII
 
-#if SIMDUTF_FEATURE_UTF16 && SIMDUTF_FEATURE_ASCII
-/**
- * Validate the ASCII string as a UTF-16 sequence.
- * An UTF-16 sequence is considered an ASCII sequence
- * if it could be converted to an ASCII string losslessly.
- *
- * Overridden by each implementation.
- *
- * @param buf the UTF-16 string to validate.
- * @param len the length of the string in bytes.
- * @return true if and only if the string is valid ASCII.
- */
-simdutf_warn_unused bool validate_utf16_as_ascii(const char16_t *buf,
-                                                 size_t len) noexcept;
-  #if SIMDUTF_SPAN
-simdutf_really_inline simdutf_warn_unused simdutf_constexpr23 bool
-validate_utf16_as_ascii(std::span<const char16_t> input) noexcept {
-    #if SIMDUTF_CPLUSPLUS23
-  if consteval {
-    return scalar::utf16::validate_as_ascii<endianness::NATIVE>(input.data(),
-                                                                input.size());
-  } else
-    #endif
-  {
-    return validate_utf16_as_ascii(input.data(), input.size());
-  }
-}
-  #endif // SIMDUTF_SPAN
-
-/**
- * Validate the ASCII string as a UTF-16BE sequence.
- * An UTF-16 sequence is considered an ASCII sequence
- * if it could be converted to an ASCII string losslessly.
- *
- * Overridden by each implementation.
- *
- * @param buf the UTF-16BE string to validate.
- * @param len the length of the string in bytes.
- * @return true if and only if the string is valid ASCII.
- */
-simdutf_warn_unused bool validate_utf16be_as_ascii(const char16_t *buf,
-                                                   size_t len) noexcept;
-  #if SIMDUTF_SPAN
-simdutf_really_inline simdutf_warn_unused simdutf_constexpr23 bool
-validate_utf16be_as_ascii(std::span<const char16_t> input) noexcept {
-    #if SIMDUTF_CPLUSPLUS23
-  if consteval {
-    return scalar::utf16::validate_as_ascii<endianness::BIG>(input.data(),
-                                                             input.size());
-  } else
-    #endif
-  {
-    return validate_utf16be_as_ascii(input.data(), input.size());
-  }
-}
-  #endif // SIMDUTF_SPAN
-
-/**
- * Validate the ASCII string as a UTF-16LE sequence.
- * An UTF-16 sequence is considered an ASCII sequence
- * if it could be converted to an ASCII string losslessly.
- *
- * Overridden by each implementation.
- *
- * @param buf the UTF-16LE string to validate.
- * @param len the length of the string in bytes.
- * @return true if and only if the string is valid ASCII.
- */
-simdutf_warn_unused bool validate_utf16le_as_ascii(const char16_t *buf,
-                                                   size_t len) noexcept;
-  #if SIMDUTF_SPAN
-simdutf_really_inline simdutf_warn_unused simdutf_constexpr23 bool
-validate_utf16le_as_ascii(std::span<const char16_t> input) noexcept {
-    #if SIMDUTF_CPLUSPLUS23
-  if consteval {
-    return scalar::utf16::validate_as_ascii<endianness::LITTLE>(input.data(),
-                                                                input.size());
-  } else
-    #endif
-  {
-    return validate_utf16le_as_ascii(input.data(), input.size());
-  }
-}
-  #endif // SIMDUTF_SPAN
-#endif   // SIMDUTF_FEATURE_UTF16 && SIMDUTF_FEATURE_ASCII
-
-#if SIMDUTF_FEATURE_UTF16
-/**
- * Using native endianness; Validate the UTF-16 string.
- * This function may be best when you expect the input to be almost always
- * valid. Otherwise, consider using validate_utf16_with_errors.
- *
- * Overridden by each implementation.
- *
- * This function is not BOM-aware.
- *
- * @param buf the UTF-16 string to validate.
- * @param len the length of the string in number of 2-byte code units
- * (char16_t).
- * @return true if and only if the string is valid UTF-16.
- */
-simdutf_warn_unused bool validate_utf16(const char16_t *buf,
-                                        size_t len) noexcept;
-  #if SIMDUTF_SPAN
-simdutf_really_inline simdutf_warn_unused simdutf_constexpr23 bool
-validate_utf16(std::span<const char16_t> input) noexcept {
-    #if SIMDUTF_CPLUSPLUS23
-  if consteval {
-    return scalar::utf16::validate<endianness::NATIVE>(input.data(),
-                                                       input.size());
-  } else
-    #endif
-  {
-    return validate_utf16(input.data(), input.size());
-  }
-}
-  #endif // SIMDUTF_SPAN
-#endif   // SIMDUTF_FEATURE_UTF16
-
-#if SIMDUTF_FEATURE_UTF16 || SIMDUTF_FEATURE_DETECT_ENCODING
-/**
- * Validate the UTF-16LE string. This function may be best when you expect
- * the input to be almost always valid. Otherwise, consider using
- * validate_utf16le_with_errors.
- *
- * Overridden by each implementation.
- *
- * This function is not BOM-aware.
- *
- * @param buf the UTF-16LE string to validate.
- * @param len the length of the string in number of 2-byte code units
- * (char16_t).
- * @return true if and only if the string is valid UTF-16LE.
- */
-simdutf_warn_unused bool validate_utf16le(const char16_t *buf,
-                                          size_t len) noexcept;
-  #if SIMDUTF_SPAN
-simdutf_really_inline simdutf_constexpr23 simdutf_warn_unused bool
-validate_utf16le(std::span<const char16_t> input) noexcept {
-    #if SIMDUTF_CPLUSPLUS23
-  if consteval {
-    return scalar::utf16::validate<endianness::LITTLE>(input.data(),
-                                                       input.size());
-  } else
-    #endif
-  {
-    return validate_utf16le(input.data(), input.size());
-  }
-}
-  #endif // SIMDUTF_SPAN
-#endif   // SIMDUTF_FEATURE_UTF16 || SIMDUTF_FEATURE_DETECT_ENCODING
-
-#if SIMDUTF_FEATURE_UTF16
-/**
- * Validate the UTF-16BE string. This function may be best when you expect
- * the input to be almost always valid. Otherwise, consider using
- * validate_utf16be_with_errors.
- *
- * Overridden by each implementation.
- *
- * This function is not BOM-aware.
- *
- * @param buf the UTF-16BE string to validate.
- * @param len the length of the string in number of 2-byte code units
- * (char16_t).
- * @return true if and only if the string is valid UTF-16BE.
- */
-simdutf_warn_unused bool validate_utf16be(const char16_t *buf,
-                                          size_t len) noexcept;
-  #if SIMDUTF_SPAN
-simdutf_really_inline simdutf_warn_unused simdutf_constexpr23 bool
-validate_utf16be(std::span<const char16_t> input) noexcept {
-    #if SIMDUTF_CPLUSPLUS23
-  if consteval {
-    return scalar::utf16::validate<endianness::BIG>(input.data(), input.size());
-  } else
-    #endif
-  {
-    return validate_utf16be(input.data(), input.size());
-  }
-}
-  #endif // SIMDUTF_SPAN
-
-/**
- * Using native endianness; Validate the UTF-16 string and stop on error.
- * It might be faster than validate_utf16 when an error is expected to occur
- * early.
- *
- * Overridden by each implementation.
- *
- * This function is not BOM-aware.
- *
- * @param buf the UTF-16 string to validate.
- * @param len the length of the string in number of 2-byte code units
- * (char16_t).
- * @return a result pair struct (of type simdutf::result containing the two
- * fields error and count) with an error code and either position of the error
- * (in the input in code units) if any, or the number of code units validated if
- * successful.
- */
-simdutf_warn_unused result validate_utf16_with_errors(const char16_t *buf,
-                                                      size_t len) noexcept;
-  #if SIMDUTF_SPAN
-simdutf_really_inline simdutf_warn_unused simdutf_constexpr23 result
-validate_utf16_with_errors(std::span<const char16_t> input) noexcept {
-    #if SIMDUTF_CPLUSPLUS23
-  if consteval {
-    return scalar::utf16::validate_with_errors<endianness::NATIVE>(
-        input.data(), input.size());
-  } else
-    #endif
-  {
-    return validate_utf16_with_errors(input.data(), input.size());
-  }
-}
-  #endif // SIMDUTF_SPAN
-
-/**
- * Validate the UTF-16LE string and stop on error. It might be faster than
- * validate_utf16le when an error is expected to occur early.
- *
- * Overridden by each implementation.
- *
- * This function is not BOM-aware.
- *
- * @param buf the UTF-16LE string to validate.
- * @param len the length of the string in number of 2-byte code units
- * (char16_t).
- * @return a result pair struct (of type simdutf::result containing the two
- * fields error and count) with an error code and either position of the error
- * (in the input in code units) if any, or the number of code units validated if
- * successful.
- */
-simdutf_warn_unused result validate_utf16le_with_errors(const char16_t *buf,
-                                                        size_t len) noexcept;
-  #if SIMDUTF_SPAN
-simdutf_really_inline simdutf_warn_unused simdutf_constexpr23 result
-validate_utf16le_with_errors(std::span<const char16_t> input) noexcept {
-    #if SIMDUTF_CPLUSPLUS23
-  if consteval {
-    return scalar::utf16::validate_with_errors<endianness::LITTLE>(
-        input.data(), input.size());
-  } else
-    #endif
-  {
-    return validate_utf16le_with_errors(input.data(), input.size());
-  }
-}
-  #endif // SIMDUTF_SPAN
-
-/**
- * Validate the UTF-16BE string and stop on error. It might be faster than
- * validate_utf16be when an error is expected to occur early.
- *
- * Overridden by each implementation.
- *
- * This function is not BOM-aware.
- *
- * @param buf the UTF-16BE string to validate.
- * @param len the length of the string in number of 2-byte code units
- * (char16_t).
- * @return a result pair struct (of type simdutf::result containing the two
- * fields error and count) with an error code and either position of the error
- * (in the input in code units) if any, or the number of code units validated if
- * successful.
- */
-simdutf_warn_unused result validate_utf16be_with_errors(const char16_t *buf,
-                                                        size_t len) noexcept;
-  #if SIMDUTF_SPAN
-simdutf_really_inline simdutf_warn_unused simdutf_constexpr23 result
-validate_utf16be_with_errors(std::span<const char16_t> input) noexcept {
-    #if SIMDUTF_CPLUSPLUS23
-  if consteval {
-    return scalar::utf16::validate_with_errors<endianness::BIG>(input.data(),
-                                                                input.size());
-  } else
-    #endif
-  {
-    return validate_utf16be_with_errors(input.data(), input.size());
-  }
-}
-  #endif // SIMDUTF_SPAN
-
-/**
- * Fixes an ill-formed UTF-16LE string by replacing mismatched surrogates with
- * the Unicode replacement character U+FFFD. If input and output points to
- * different memory areas, the procedure copies string, and it's expected that
- * output memory is at least as big as the input. It's also possible to set
- * input equal output, that makes replacements an in-place operation.
- *
- * @param input the UTF-16LE string to correct.
- * @param len the length of the string in number of 2-byte code units
- * (char16_t).
- * @param output the output buffer.
- */
-void to_well_formed_utf16le(const char16_t *input, size_t len,
-                            char16_t *output) noexcept;
-  #if SIMDUTF_SPAN
-simdutf_really_inline simdutf_constexpr23 void
-to_well_formed_utf16le(std::span<const char16_t> input,
-                       std::span<char16_t> output) noexcept {
-    #if SIMDUTF_CPLUSPLUS23
-  if consteval {
-    scalar::utf16::to_well_formed_utf16<endianness::LITTLE>(
-        input.data(), input.size(), output.data());
-  } else
-    #endif
-  {
-    to_well_formed_utf16le(input.data(), input.size(), output.data());
-  }
-}
-  #endif // SIMDUTF_SPAN
-
-/**
- * Fixes an ill-formed UTF-16BE string by replacing mismatched surrogates with
- * the Unicode replacement character U+FFFD. If input and output points to
- * different memory areas, the procedure copies string, and it's expected that
- * output memory is at least as big as the input. It's also possible to set
- * input equal output, that makes replacements an in-place operation.
- *
- * @param input the UTF-16BE string to correct.
- * @param len the length of the string in number of 2-byte code units
- * (char16_t).
- * @param output the output buffer.
- */
-void to_well_formed_utf16be(const char16_t *input, size_t len,
-                            char16_t *output) noexcept;
-  #if SIMDUTF_SPAN
-simdutf_really_inline simdutf_constexpr23 void
-to_well_formed_utf16be(std::span<const char16_t> input,
-                       std::span<char16_t> output) noexcept {
-    #if SIMDUTF_CPLUSPLUS23
-  if consteval {
-    scalar::utf16::to_well_formed_utf16<endianness::BIG>(
-        input.data(), input.size(), output.data());
-  } else
-    #endif
-  {
-    to_well_formed_utf16be(input.data(), input.size(), output.data());
-  }
-}
-  #endif // SIMDUTF_SPAN
-
-/**
- * Fixes an ill-formed UTF-16 string by replacing mismatched surrogates with the
- * Unicode replacement character U+FFFD. If input and output points to different
- * memory areas, the procedure copies string, and it's expected that output
- * memory is at least as big as the input. It's also possible to set input equal
- * output, that makes replacements an in-place operation.
- *
- * @param input the UTF-16 string to correct.
- * @param len the length of the string in number of 2-byte code units
- * (char16_t).
- * @param output the output buffer.
- */
-void to_well_formed_utf16(const char16_t *input, size_t len,
-                          char16_t *output) noexcept;
-  #if SIMDUTF_SPAN
-simdutf_really_inline simdutf_constexpr23 void
-to_well_formed_utf16(std::span<const char16_t> input,
-                     std::span<char16_t> output) noexcept {
-    #if SIMDUTF_CPLUSPLUS23
-  if consteval {
-    scalar::utf16::to_well_formed_utf16<endianness::NATIVE>(
-        input.data(), input.size(), output.data());
-  } else
-    #endif
-  {
-    to_well_formed_utf16(input.data(), input.size(), output.data());
-  }
-}
-  #endif // SIMDUTF_SPAN
-
-#endif // SIMDUTF_FEATURE_UTF16
-
-#if SIMDUTF_FEATURE_UTF32 || SIMDUTF_FEATURE_DETECT_ENCODING
-/**
- * Validate the UTF-32 string. This function may be best when you expect
- * the input to be almost always valid. Otherwise, consider using
- * validate_utf32_with_errors.
- *
- * Overridden by each implementation.
- *
- * This function is not BOM-aware.
- *
- * @param buf the UTF-32 string to validate.
- * @param len the length of the string in number of 4-byte code units
- * (char32_t).
- * @return true if and only if the string is valid UTF-32.
- */
-simdutf_warn_unused bool validate_utf32(const char32_t *buf,
-                                        size_t len) noexcept;
-  #if SIMDUTF_SPAN
-simdutf_really_inline simdutf_warn_unused simdutf_constexpr23 bool
-validate_utf32(std::span<const char32_t> input) noexcept {
-    #if SIMDUTF_CPLUSPLUS23
-  if consteval {
-    return scalar::utf32::validate(
-        detail::constexpr_cast_ptr<std::uint32_t>(input.data()), input.size());
-  } else
-    #endif
-  {
-    return validate_utf32(input.data(), input.size());
-  }
-}
-  #endif // SIMDUTF_SPAN
-#endif   // SIMDUTF_FEATURE_UTF32 || SIMDUTF_FEATURE_DETECT_ENCODING
-
-#if SIMDUTF_FEATURE_UTF32
-/**
- * Validate the UTF-32 string and stop on error. It might be faster than
- * validate_utf32 when an error is expected to occur early.
- *
- * Overridden by each implementation.
- *
- * This function is not BOM-aware.
- *
- * @param buf the UTF-32 string to validate.
- * @param len the length of the string in number of 4-byte code units
- * (char32_t).
- * @return a result pair struct (of type simdutf::result containing the two
- * fields error and count) with an error code and either position of the error
- * (in the input in code units) if any, or the number of code units validated if
- * successful.
- */
-simdutf_warn_unused result validate_utf32_with_errors(const char32_t *buf,
-                                                      size_t len) noexcept;
-  #if SIMDUTF_SPAN
-simdutf_really_inline simdutf_warn_unused simdutf_constexpr23 result
-validate_utf32_with_errors(std::span<const char32_t> input) noexcept {
-    #if SIMDUTF_CPLUSPLUS23
-  if consteval {
-    return scalar::utf32::validate_with_errors(
-        detail::constexpr_cast_ptr<std::uint32_t>(input.data()), input.size());
-  } else
-    #endif
-  {
-    return validate_utf32_with_errors(input.data(), input.size());
-  }
-}
-  #endif // SIMDUTF_SPAN
-#endif   // SIMDUTF_FEATURE_UTF32
-
-#if SIMDUTF_FEATURE_UTF8 && SIMDUTF_FEATURE_LATIN1
-/**
- * Convert Latin1 string into UTF-8 string.
- *
- * This function is suitable to work with inputs from untrusted sources.
- *
- * @param input         the Latin1 string to convert
- * @param length        the length of the string in bytes
- * @param utf8_output   the pointer to buffer that can hold conversion result
- * @return the number of written char; 0 if conversion is not possible
- */
-simdutf_warn_unused size_t convert_latin1_to_utf8(const char *input,
-                                                  size_t length,
-                                                  char *utf8_output) noexcept;
-  #if SIMDUTF_SPAN
-simdutf_really_inline simdutf_warn_unused simdutf_constexpr23 size_t
-convert_latin1_to_utf8(
-    const detail::input_span_of_byte_like auto &latin1_input,
-    detail::output_span_of_byte_like auto &&utf8_output) noexcept {
-    #if SIMDUTF_CPLUSPLUS23
-  if consteval {
-    return scalar::latin1_to_utf8::convert(
-        detail::constexpr_cast_ptr<char>(latin1_input.data()),
-        latin1_input.size(),
-        detail::constexpr_cast_writeptr<char>(utf8_output.data()));
-  } else
-    #endif
-  {
-    return convert_latin1_to_utf8(
-        reinterpret_cast<const char *>(latin1_input.data()),
-        latin1_input.size(), reinterpret_cast<char *>(utf8_output.data()));
-  }
-}
-  #endif // SIMDUTF_SPAN
-
-/**
- * Convert Latin1 string into UTF-8 string with output limit.
- *
- * This function is suitable to work with inputs from untrusted sources.
- *
- * We write as many characters as possible.
- *
- * @param input         the Latin1 string to convert
- * @param length        the length of the string in bytes
- * @param utf8_output  	the pointer to buffer that can hold conversion result
- * @param utf8_len      the maximum output length
- * @return the number of written char; 0 if conversion is not possible
- */
-simdutf_warn_unused size_t
-convert_latin1_to_utf8_safe(const char *input, size_t length, char *utf8_output,
-                            size_t utf8_len) noexcept;
-  #if SIMDUTF_SPAN
-simdutf_really_inline simdutf_warn_unused simdutf_constexpr23 size_t
-convert_latin1_to_utf8_safe(
-    const detail::input_span_of_byte_like auto &input,
-    detail::output_span_of_byte_like auto &&utf8_output) noexcept {
-      // implementation note: outputspan is a forwarding ref to avoid copying
-      // and allow both lvalues and rvalues. std::span can be copied without
-      // problems, but std::vector should not, and this function should accept
-      // both. it will allow using an owning rvalue ref (example: passing a
-      // temporary std::string) as output, but the user will quickly find out
-      // that he has no way of getting the data out of the object in that case.
-    #if SIMDUTF_CPLUSPLUS23
-  if consteval {
-    return scalar::latin1_to_utf8::convert_safe_constexpr(
-        input.data(), input.size(), utf8_output.data(), utf8_output.size());
-  } else
-    #endif
-  {
-    return convert_latin1_to_utf8_safe(
-        reinterpret_cast<const char *>(input.data()), input.size(),
-        reinterpret_cast<char *>(utf8_output.data()), utf8_output.size());
-  }
-}
-  #endif // SIMDUTF_SPAN
-#endif   // SIMDUTF_FEATURE_UTF8 && SIMDUTF_FEATURE_LATIN1
-
-#if SIMDUTF_FEATURE_UTF16 && SIMDUTF_FEATURE_LATIN1
-/**
- * Convert possibly Latin1 string into UTF-16LE string.
- *
- * This function is suitable to work with inputs from untrusted sources.
- *
- * @param input         the Latin1 string to convert
- * @param length        the length of the string in bytes
- * @param utf16_buffer  the pointer to buffer that can hold conversion result
- * @return the number of written char16_t; 0 if conversion is not possible
- */
-simdutf_warn_unused size_t convert_latin1_to_utf16le(
-    const char *input, size_t length, char16_t *utf16_output) noexcept;
-  #if SIMDUTF_SPAN
-simdutf_really_inline simdutf_warn_unused simdutf_constexpr23 size_t
-convert_latin1_to_utf16le(
-    const detail::input_span_of_byte_like auto &latin1_input,
-    std::span<char16_t> utf16_output) noexcept {
-    #if SIMDUTF_CPLUSPLUS23
-  if consteval {
-    return scalar::latin1_to_utf16::convert<endianness::LITTLE>(
-        latin1_input.data(), latin1_input.size(), utf16_output.data());
-  } else
-    #endif
-  {
-    return convert_latin1_to_utf16le(
-        reinterpret_cast<const char *>(latin1_input.data()),
-        latin1_input.size(), utf16_output.data());
-  }
-}
-  #endif // SIMDUTF_SPAN
-
-/**
- * Convert Latin1 string into UTF-16BE string.
- *
- * This function is suitable to work with inputs from untrusted sources.
- *
- * @param input         the Latin1 string to convert
- * @param length        the length of the string in bytes
- * @param utf16_buffer  the pointer to buffer that can hold conversion result
- * @return the number of written char16_t; 0 if conversion is not possible
- */
-simdutf_warn_unused size_t convert_latin1_to_utf16be(
-    const char *input, size_t length, char16_t *utf16_output) noexcept;
-  #if SIMDUTF_SPAN
-simdutf_really_inline simdutf_warn_unused simdutf_constexpr23 size_t
-convert_latin1_to_utf16be(const detail::input_span_of_byte_like auto &input,
-                          std::span<char16_t> output) noexcept {
-    #if SIMDUTF_CPLUSPLUS23
-  if consteval {
-    return scalar::latin1_to_utf16::convert<endianness::BIG>(
-        input.data(), input.size(), output.data());
-  } else
-    #endif
-  {
-    return convert_latin1_to_utf16be(
-        reinterpret_cast<const char *>(input.data()), input.size(),
-        output.data());
-  }
-}
-  #endif // SIMDUTF_SPAN
-/**
- * Compute the number of bytes that this UTF-16 string would require in Latin1
- * format.
- *
- * @param length        the length of the string in Latin1 code units (char)
- * @return the length of the string in Latin1 code units (char) required to
- * encode the UTF-16 string as Latin1
- */
-simdutf_really_inline simdutf_warn_unused simdutf_constexpr23 size_t
-latin1_length_from_utf16(size_t length) noexcept {
-  return length;
-}
-
-/**
- * Compute the number of code units that this Latin1 string would require in
- * UTF-16 format.
- *
- * @param length        the length of the string in Latin1 code units (char)
- * @return the length of the string in 2-byte code units (char16_t) required to
- * encode the Latin1 string as UTF-16
- */
-simdutf_really_inline simdutf_warn_unused simdutf_constexpr23 size_t
-utf16_length_from_latin1(size_t length) noexcept {
-  return length;
-}
-#endif // SIMDUTF_FEATURE_UTF16 && SIMDUTF_FEATURE_LATIN1
-
-#if SIMDUTF_FEATURE_UTF32 && SIMDUTF_FEATURE_LATIN1
-/**
- * Convert Latin1 string into UTF-32 string.
- *
- * This function is suitable to work with inputs from untrusted sources.
- *
- * @param input         the Latin1 string to convert
- * @param length        the length of the string in bytes
- * @param utf32_buffer  the pointer to buffer that can hold conversion result
- * @return the number of written char32_t; 0 if conversion is not possible
- */
-simdutf_warn_unused size_t convert_latin1_to_utf32(
-    const char *input, size_t length, char32_t *utf32_buffer) noexcept;
-  #if SIMDUTF_SPAN
-simdutf_really_inline simdutf_warn_unused simdutf_constexpr23 size_t
-convert_latin1_to_utf32(
-    const detail::input_span_of_byte_like auto &latin1_input,
-    std::span<char32_t> utf32_output) noexcept {
-    #if SIMDUTF_CPLUSPLUS23
-  if consteval {
-    return scalar::latin1_to_utf32::convert(
-        latin1_input.data(), latin1_input.size(), utf32_output.data());
-  } else
-    #endif
-  {
-    return convert_latin1_to_utf32(
-        reinterpret_cast<const char *>(latin1_input.data()),
-        latin1_input.size(), utf32_output.data());
-  }
-}
-  #endif // SIMDUTF_SPAN
-#endif   // SIMDUTF_FEATURE_UTF32 && SIMDUTF_FEATURE_LATIN1
-
-#if SIMDUTF_FEATURE_UTF8 && SIMDUTF_FEATURE_LATIN1
-/**
- * Convert possibly broken UTF-8 string into latin1 string.
- *
- * During the conversion also validation of the input string is done.
- * This function is suitable to work with inputs from untrusted sources.
- *
- * @param input         the UTF-8 string to convert
- * @param length        the length of the string in bytes
- * @param latin1_output  the pointer to buffer that can hold conversion result
- * @return the number of written char; 0 if the input was not valid UTF-8 string
- * or if it cannot be represented as Latin1
- */
-simdutf_warn_unused size_t convert_utf8_to_latin1(const char *input,
-                                                  size_t length,
-                                                  char *latin1_output) noexcept;
-  #if SIMDUTF_SPAN
-simdutf_really_inline simdutf_warn_unused simdutf_constexpr23 size_t
-convert_utf8_to_latin1(
-    const detail::input_span_of_byte_like auto &input,
-    detail::output_span_of_byte_like auto &&output) noexcept {
-    #if SIMDUTF_CPLUSPLUS23
-  if consteval {
-    return scalar::utf8_to_latin1::convert(input.data(), input.size(),
-                                           output.data());
-  } else
-    #endif
-  {
-    return convert_utf8_to_latin1(reinterpret_cast<const char *>(input.data()),
-                                  input.size(),
-                                  reinterpret_cast<char *>(output.data()));
-  }
-}
-  #endif // SIMDUTF_SPAN
-#endif   // SIMDUTF_FEATURE_UTF8 && SIMDUTF_FEATURE_LATIN1
-
-#if SIMDUTF_FEATURE_UTF8 && SIMDUTF_FEATURE_UTF16
-/**
- * Using native endianness, convert possibly broken UTF-8 string into a UTF-16
- * string.
- *
- * During the conversion also validation of the input string is done.
- * This function is suitable to work with inputs from untrusted sources.
- *
- * @param input         the UTF-8 string to convert
- * @param length        the length of the string in bytes
- * @param utf16_buffer  the pointer to buffer that can hold conversion result
- * @return the number of written char16_t; 0 if the input was not valid UTF-8
- * string
- */
-simdutf_warn_unused size_t convert_utf8_to_utf16(
-    const char *input, size_t length, char16_t *utf16_output) noexcept;
-  #if SIMDUTF_SPAN
-simdutf_really_inline simdutf_warn_unused simdutf_constexpr23 size_t
-convert_utf8_to_utf16(const detail::input_span_of_byte_like auto &input,
-                      std::span<char16_t> output) noexcept {
-    #if SIMDUTF_CPLUSPLUS23
-  if consteval {
-    return scalar::utf8_to_utf16::convert<endianness::NATIVE>(
-        input.data(), input.size(), output.data());
-  } else
-    #endif
-  {
-    return convert_utf8_to_utf16(reinterpret_cast<const char *>(input.data()),
-                                 input.size(), output.data());
-  }
-}
-  #endif // SIMDUTF_SPAN
-
-/**
- * Compute the number of bytes that this UTF-16LE string would require in UTF-8
- * format even when the UTF-16LE content contains mismatched surrogates
- * that have to be replaced by the replacement character (0xFFFD).
- *
- * @param input         the UTF-16LE string to convert
- * @param length        the length of the string in 2-byte code units (char16_t)
- * @return a result pair struct (of type simdutf::result containing the two
- * fields error and count) where the count is the number of bytes required to
- * encode the UTF-16LE string as UTF-8, and the error code is either SUCCESS or
- * SURROGATE. The count is correct regardless of the error field.
- * When SURROGATE is returned, it does not indicate an error in the case of this
- * function: it indicates that at least one surrogate has been encountered: the
- * surrogates may be matched or not (thus this function does not validate). If
- * the returned error code is SUCCESS, then the input contains no surrogate, is
- * in the Basic Multilingual Plane, and is necessarily valid.
- */
-simdutf_warn_unused result utf8_length_from_utf16le_with_replacement(
-    const char16_t *input, size_t length) noexcept;
-  #if SIMDUTF_SPAN
-simdutf_really_inline simdutf_constexpr23 simdutf_warn_unused result
-utf8_length_from_utf16le_with_replacement(
-    std::span<const char16_t> valid_utf16_input) noexcept {
-    #if SIMDUTF_CPLUSPLUS23
-  if consteval {
-    return scalar::utf16::utf8_length_from_utf16_with_replacement<
-        endianness::LITTLE>(valid_utf16_input.data(), valid_utf16_input.size());
-  } else
-    #endif
-  {
-    return utf8_length_from_utf16le_with_replacement(valid_utf16_input.data(),
-                                                     valid_utf16_input.size());
-  }
-}
-  #endif // SIMDUTF_SPAN
-
-/**
- * Compute the number of bytes that this UTF-16BE string would require in UTF-8
- * format even when the UTF-16BE content contains mismatched surrogates
- * that have to be replaced by the replacement character (0xFFFD).
- *
- * @param input         the UTF-16BE string to convert
- * @param length        the length of the string in 2-byte code units (char16_t)
- * @return a result pair struct (of type simdutf::result containing the two
- * fields error and count) where the count is the number of bytes required to
- * encode the UTF-16BE string as UTF-8, and the error code is either SUCCESS or
- * SURROGATE. The count is correct regardless of the error field.
- * When SURROGATE is returned, it does not indicate an error in the case of this
- * function: it indicates that at least one surrogate has been encountered: the
- * surrogates may be matched or not (thus this function does not validate). If
- * the returned error code is SUCCESS, then the input contains no surrogate, is
- * in the Basic Multilingual Plane, and is necessarily valid.
- */
-simdutf_warn_unused result utf8_length_from_utf16be_with_replacement(
-    const char16_t *input, size_t length) noexcept;
-  #if SIMDUTF_SPAN
-simdutf_really_inline simdutf_warn_unused simdutf_constexpr23 result
-utf8_length_from_utf16be_with_replacement(
-    std::span<const char16_t> valid_utf16_input) noexcept {
-    #if SIMDUTF_CPLUSPLUS23
-  if consteval {
-    return scalar::utf16::utf8_length_from_utf16_with_replacement<
-        endianness::BIG>(valid_utf16_input.data(), valid_utf16_input.size());
-  } else
-    #endif
-  {
-    return utf8_length_from_utf16be_with_replacement(valid_utf16_input.data(),
-                                                     valid_utf16_input.size());
-  }
-}
-  #endif // SIMDUTF_SPAN
-
-#endif // SIMDUTF_FEATURE_UTF8 && SIMDUTF_FEATURE_UTF16
-
-#if SIMDUTF_FEATURE_UTF16 && SIMDUTF_FEATURE_LATIN1
-/**
- * Using native endianness, convert a Latin1 string into a UTF-16 string.
- *
- * @param input         the Latin1 string to convert
- * @param length        the length of the string in bytes
- * @param utf16_buffer  the pointer to buffer that can hold conversion result
- * @return the number of written char16_t.
- */
-simdutf_warn_unused size_t convert_latin1_to_utf16(
-    const char *input, size_t length, char16_t *utf16_output) noexcept;
-  #if SIMDUTF_SPAN
-simdutf_really_inline simdutf_warn_unused simdutf_constexpr23 size_t
-convert_latin1_to_utf16(const detail::input_span_of_byte_like auto &input,
-                        std::span<char16_t> output) noexcept {
-    #if SIMDUTF_CPLUSPLUS23
-  if consteval {
-    return scalar::latin1_to_utf16::convert<endianness::NATIVE>(
-        input.data(), input.size(), output.data());
-  } else
-    #endif
-  {
-    return convert_latin1_to_utf16(reinterpret_cast<const char *>(input.data()),
-                                   input.size(), output.data());
-  }
-}
-  #endif // SIMDUTF_SPAN
-#endif   // SIMDUTF_FEATURE_UTF16 && SIMDUTF_FEATURE_LATIN1
-
-#if SIMDUTF_FEATURE_UTF8 && SIMDUTF_FEATURE_UTF16
-/**
- * Convert possibly broken UTF-8 string into UTF-16LE string.
- *
- * During the conversion also validation of the input string is done.
- * This function is suitable to work with inputs from untrusted sources.
- *
- * @param input         the UTF-8 string to convert
- * @param length        the length of the string in bytes
- * @param utf16_buffer  the pointer to buffer that can hold conversion result
- * @return the number of written char16_t; 0 if the input was not valid UTF-8
- * string
- */
-simdutf_warn_unused size_t convert_utf8_to_utf16le(
-    const char *input, size_t length, char16_t *utf16_output) noexcept;
-  #if SIMDUTF_SPAN
-simdutf_really_inline simdutf_warn_unused simdutf_constexpr23 size_t
-convert_utf8_to_utf16le(const detail::input_span_of_byte_like auto &utf8_input,
-                        std::span<char16_t> utf16_output) noexcept {
-    #if SIMDUTF_CPLUSPLUS23
-  if consteval {
-    return scalar::utf8_to_utf16::convert<endianness::LITTLE>(
-        utf8_input.data(), utf8_input.size(), utf16_output.data());
-  } else
-    #endif
-  {
-    return convert_utf8_to_utf16le(
-        reinterpret_cast<const char *>(utf8_input.data()), utf8_input.size(),
-        utf16_output.data());
-  }
-}
-  #endif // SIMDUTF_SPAN
-
-/**
- * Convert possibly broken UTF-8 string into UTF-16BE string.
- *
- * During the conversion also validation of the input string is done.
- * This function is suitable to work with inputs from untrusted sources.
- *
- * @param input         the UTF-8 string to convert
- * @param length        the length of the string in bytes
- * @param utf16_buffer  the pointer to buffer that can hold conversion result
- * @return the number of written char16_t; 0 if the input was not valid UTF-8
- * string
- */
-simdutf_warn_unused size_t convert_utf8_to_utf16be(
-    const char *input, size_t length, char16_t *utf16_output) noexcept;
-  #if SIMDUTF_SPAN
-simdutf_really_inline simdutf_warn_unused simdutf_constexpr23 size_t
-convert_utf8_to_utf16be(const detail::input_span_of_byte_like auto &utf8_input,
-                        std::span<char16_t> utf16_output) noexcept {
-
-    #if SIMDUTF_CPLUSPLUS23
-  if consteval {
-    return scalar::utf8_to_utf16::convert<endianness::BIG>(
-        utf8_input.data(), utf8_input.size(), utf16_output.data());
-  } else
-    #endif
-  {
-    return convert_utf8_to_utf16be(
-        reinterpret_cast<const char *>(utf8_input.data()), utf8_input.size(),
-        utf16_output.data());
-  }
-}
-  #endif // SIMDUTF_SPAN
-#endif   // SIMDUTF_FEATURE_UTF8 && SIMDUTF_FEATURE_UTF16
-
-#if SIMDUTF_FEATURE_UTF8 && SIMDUTF_FEATURE_LATIN1
-/**
- * Convert possibly broken UTF-8 string into latin1 string with errors.
- * If the string cannot be represented as Latin1, an error
- * code is returned.
- *
- * During the conversion also validation of the input string is done.
- * This function is suitable to work with inputs from untrusted sources.
- *
- * @param input         the UTF-8 string to convert
- * @param length        the length of the string in bytes
- * @param latin1_output  the pointer to buffer that can hold conversion result
- * @return a result pair struct (of type simdutf::result containing the two
- * fields error and count) with an error code and either position of the error
- * (in the input in code units) if any, or the number of code units validated if
- * successful.
- */
-simdutf_warn_unused result convert_utf8_to_latin1_with_errors(
-    const char *input, size_t length, char *latin1_output) noexcept;
-  #if SIMDUTF_SPAN
-simdutf_really_inline simdutf_warn_unused simdutf_constexpr23 result
-convert_utf8_to_latin1_with_errors(
-    const detail::input_span_of_byte_like auto &utf8_input,
-    detail::output_span_of_byte_like auto &&latin1_output) noexcept {
-    #if SIMDUTF_CPLUSPLUS23
-  if consteval {
-    return scalar::utf8_to_latin1::convert_with_errors(
-        utf8_input.data(), utf8_input.size(), latin1_output.data());
-  } else
-    #endif
-  {
-    return convert_utf8_to_latin1_with_errors(
-        reinterpret_cast<const char *>(utf8_input.data()), utf8_input.size(),
-        reinterpret_cast<char *>(latin1_output.data()));
-  }
-}
-  #endif // SIMDUTF_SPAN
-#endif   // SIMDUTF_FEATURE_UTF8 && SIMDUTF_FEATURE_LATIN1
-
-#if SIMDUTF_FEATURE_UTF8 && SIMDUTF_FEATURE_UTF16
-/**
- * Using native endianness, convert possibly broken UTF-8 string into UTF-16
- * string and stop on error.
- *
- * During the conversion also validation of the input string is done.
- * This function is suitable to work with inputs from untrusted sources.
- *
- * @param input         the UTF-8 string to convert
- * @param length        the length of the string in bytes
- * @param utf16_buffer  the pointer to buffer that can hold conversion result
- * @return a result pair struct (of type simdutf::result containing the two
- * fields error and count) with an error code and either position of the error
- * (in the input in code units) if any, or the number of char16_t written if
- * successful.
- */
-simdutf_warn_unused result convert_utf8_to_utf16_with_errors(
-    const char *input, size_t length, char16_t *utf16_output) noexcept;
-  #if SIMDUTF_SPAN
-simdutf_really_inline simdutf_warn_unused simdutf_constexpr23 result
-convert_utf8_to_utf16_with_errors(
-    const detail::input_span_of_byte_like auto &utf8_input,
-    std::span<char16_t> utf16_output) noexcept {
-    #if SIMDUTF_CPLUSPLUS23
-  if consteval {
-    return scalar::utf8_to_utf16::convert_with_errors<endianness::NATIVE>(
-        utf8_input.data(), utf8_input.size(), utf16_output.data());
-  } else
-    #endif
-  {
-    return convert_utf8_to_utf16_with_errors(
-        reinterpret_cast<const char *>(utf8_input.data()), utf8_input.size(),
-        utf16_output.data());
-  }
-}
-  #endif // SIMDUTF_SPAN
-
-/**
- * Convert possibly broken UTF-8 string into UTF-16LE string and stop on error.
- *
- * During the conversion also validation of the input string is done.
- * This function is suitable to work with inputs from untrusted sources.
- *
- * @param input         the UTF-8 string to convert
- * @param length        the length of the string in bytes
- * @param utf16_buffer  the pointer to buffer that can hold conversion result
- * @return a result pair struct (of type simdutf::result containing the two
- * fields error and count) with an error code and either position of the error
- * (in the input in code units) if any, or the number of char16_t written if
- * successful.
- */
-simdutf_warn_unused result convert_utf8_to_utf16le_with_errors(
-    const char *input, size_t length, char16_t *utf16_output) noexcept;
-  #if SIMDUTF_SPAN
-simdutf_really_inline simdutf_warn_unused simdutf_constexpr23 result
-convert_utf8_to_utf16le_with_errors(
-    const detail::input_span_of_byte_like auto &utf8_input,
-    std::span<char16_t> utf16_output) noexcept {
-    #if SIMDUTF_CPLUSPLUS23
-  if consteval {
-    return scalar::utf8_to_utf16::convert_with_errors<endianness::LITTLE>(
-        utf8_input.data(), utf8_input.size(), utf16_output.data());
-  } else
-    #endif
-  {
-    return convert_utf8_to_utf16le_with_errors(
-        reinterpret_cast<const char *>(utf8_input.data()), utf8_input.size(),
-        utf16_output.data());
-  }
-}
-  #endif // SIMDUTF_SPAN
-
-/**
- * Convert possibly broken UTF-8 string into UTF-16BE string and stop on error.
- *
- * During the conversion also validation of the input string is done.
- * This function is suitable to work with inputs from untrusted sources.
- *
- * @param input         the UTF-8 string to convert
- * @param length        the length of the string in bytes
- * @param utf16_buffer  the pointer to buffer that can hold conversion result
- * @return a result pair struct (of type simdutf::result containing the two
- * fields error and count) with an error code and either position of the error
- * (in the input in code units) if any, or the number of char16_t written if
- * successful.
- */
-simdutf_warn_unused result convert_utf8_to_utf16be_with_errors(
-    const char *input, size_t length, char16_t *utf16_output) noexcept;
-  #if SIMDUTF_SPAN
-simdutf_really_inline simdutf_warn_unused simdutf_constexpr23 result
-convert_utf8_to_utf16be_with_errors(
-    const detail::input_span_of_byte_like auto &utf8_input,
-    std::span<char16_t> utf16_output) noexcept {
-    #if SIMDUTF_CPLUSPLUS23
-  if consteval {
-    return scalar::utf8_to_utf16::convert_with_errors<endianness::BIG>(
-        utf8_input.data(), utf8_input.size(), utf16_output.data());
-  } else
-    #endif
-  {
-    return convert_utf8_to_utf16be_with_errors(
-        reinterpret_cast<const char *>(utf8_input.data()), utf8_input.size(),
-        utf16_output.data());
-  }
-}
-  #endif // SIMDUTF_SPAN
-#endif   // SIMDUTF_FEATURE_UTF8 && SIMDUTF_FEATURE_UTF16
-
-#if SIMDUTF_FEATURE_UTF8 && SIMDUTF_FEATURE_UTF32
-/**
- * Convert possibly broken UTF-8 string into UTF-32 string.
- *
- * During the conversion also validation of the input string is done.
- * This function is suitable to work with inputs from untrusted sources.
- *
- * @param input         the UTF-8 string to convert
- * @param length        the length of the string in bytes
- * @param utf32_buffer  the pointer to buffer that can hold conversion result
- * @return the number of written char32_t; 0 if the input was not valid UTF-8
- * string
- */
-simdutf_warn_unused size_t convert_utf8_to_utf32(
-    const char *input, size_t length, char32_t *utf32_output) noexcept;
-  #if SIMDUTF_SPAN
-simdutf_really_inline simdutf_warn_unused simdutf_constexpr23 size_t
-convert_utf8_to_utf32(const detail::input_span_of_byte_like auto &utf8_input,
-                      std::span<char32_t> utf32_output) noexcept {
-    #if SIMDUTF_CPLUSPLUS23
-  if consteval {
-    return scalar::utf8_to_utf32::convert(utf8_input.data(), utf8_input.size(),
-                                          utf32_output.data());
-  } else
-    #endif
-  {
-    return convert_utf8_to_utf32(
-        reinterpret_cast<const char *>(utf8_input.data()), utf8_input.size(),
-        utf32_output.data());
-  }
-}
-  #endif // SIMDUTF_SPAN
-
-/**
- * Convert possibly broken UTF-8 string into UTF-32 string and stop on error.
- *
- * During the conversion also validation of the input string is done.
- * This function is suitable to work with inputs from untrusted sources.
- *
- * @param input         the UTF-8 string to convert
- * @param length        the length of the string in bytes
- * @param utf32_buffer  the pointer to buffer that can hold conversion result
- * @return a result pair struct (of type simdutf::result containing the two
- * fields error and count) with an error code and either position of the error
- * (in the input in code units) if any, or the number of char32_t written if
- * successful.
- */
-simdutf_warn_unused result convert_utf8_to_utf32_with_errors(
-    const char *input, size_t length, char32_t *utf32_output) noexcept;
-  #if SIMDUTF_SPAN
-simdutf_really_inline simdutf_warn_unused simdutf_constexpr23 result
-convert_utf8_to_utf32_with_errors(
-    const detail::input_span_of_byte_like auto &utf8_input,
-    std::span<char32_t> utf32_output) noexcept {
-    #if SIMDUTF_CPLUSPLUS23
-  if consteval {
-    return scalar::utf8_to_utf32::convert_with_errors(
-        utf8_input.data(), utf8_input.size(), utf32_output.data());
-  } else
-    #endif
-  {
-    return convert_utf8_to_utf32_with_errors(
-        reinterpret_cast<const char *>(utf8_input.data()), utf8_input.size(),
-        utf32_output.data());
-  }
-}
-  #endif // SIMDUTF_SPAN
-#endif   // SIMDUTF_FEATURE_UTF8 && SIMDUTF_FEATURE_UTF32
-
-#if SIMDUTF_FEATURE_UTF8 && SIMDUTF_FEATURE_LATIN1
-/**
- * Convert valid UTF-8 string into latin1 string.
- *
- * This function assumes that the input string is valid UTF-8 and that it can be
- * represented as Latin1. If you violate this assumption, the result is
- * implementation defined and may include system-dependent behavior such as
- * crashes.
- *
- * This function is for expert users only and not part of our public API. Use
- * convert_utf8_to_latin1 instead. The function may be removed from the library
- * in the future.
- *
- * This function is not BOM-aware.
- *
- * @param input         the UTF-8 string to convert
- * @param length        the length of the string in bytes
- * @param latin1_output  the pointer to buffer that can hold conversion result
- * @return the number of written char; 0 if the input was not valid UTF-8 string
- */
-simdutf_warn_unused size_t convert_valid_utf8_to_latin1(
-    const char *input, size_t length, char *latin1_output) noexcept;
-  #if SIMDUTF_SPAN
-simdutf_really_inline simdutf_warn_unused simdutf_constexpr23 size_t
-convert_valid_utf8_to_latin1(
-    const detail::input_span_of_byte_like auto &valid_utf8_input,
-    detail::output_span_of_byte_like auto &&latin1_output) noexcept {
-    #if SIMDUTF_CPLUSPLUS23
-  if consteval {
-    return scalar::utf8_to_latin1::convert_valid(
-        valid_utf8_input.data(), valid_utf8_input.size(), latin1_output.data());
-  } else
-    #endif
-  {
-    return convert_valid_utf8_to_latin1(
-        reinterpret_cast<const char *>(valid_utf8_input.data()),
-        valid_utf8_input.size(), latin1_output.data());
-  }
-}
-  #endif // SIMDUTF_SPAN
-#endif   // SIMDUTF_FEATURE_UTF8 && SIMDUTF_FEATURE_LATIN1
-
-#if SIMDUTF_FEATURE_UTF8 && SIMDUTF_FEATURE_UTF16
-/**
- * Using native endianness, convert valid UTF-8 string into a UTF-16 string.
- *
- * This function assumes that the input string is valid UTF-8.
- *
- * @param input         the UTF-8 string to convert
- * @param length        the length of the string in bytes
- * @param utf16_buffer  the pointer to buffer that can hold conversion result
- * @return the number of written char16_t
- */
-simdutf_warn_unused size_t convert_valid_utf8_to_utf16(
-    const char *input, size_t length, char16_t *utf16_buffer) noexcept;
-  #if SIMDUTF_SPAN
-simdutf_really_inline simdutf_warn_unused simdutf_constexpr23 size_t
-convert_valid_utf8_to_utf16(
-    const detail::input_span_of_byte_like auto &valid_utf8_input,
-    std::span<char16_t> utf16_output) noexcept {
-    #if SIMDUTF_CPLUSPLUS23
-  if consteval {
-    return scalar::utf8_to_utf16::convert_valid<endianness::NATIVE>(
-        valid_utf8_input.data(), valid_utf8_input.size(), utf16_output.data());
-  } else
-    #endif
-  {
-    return convert_valid_utf8_to_utf16(
-        reinterpret_cast<const char *>(valid_utf8_input.data()),
-        valid_utf8_input.size(), utf16_output.data());
-  }
-}
-  #endif // SIMDUTF_SPAN
-
-/**
- * Convert valid UTF-8 string into UTF-16LE string.
- *
- * This function assumes that the input string is valid UTF-8.
- *
- * @param input         the UTF-8 string to convert
- * @param length        the length of the string in bytes
- * @param utf16_buffer  the pointer to buffer that can hold conversion result
- * @return the number of written char16_t
- */
-simdutf_warn_unused size_t convert_valid_utf8_to_utf16le(
-    const char *input, size_t length, char16_t *utf16_buffer) noexcept;
-  #if SIMDUTF_SPAN
-simdutf_really_inline simdutf_warn_unused simdutf_constexpr23 size_t
-convert_valid_utf8_to_utf16le(
-    const detail::input_span_of_byte_like auto &valid_utf8_input,
-    std::span<char16_t> utf16_output) noexcept {
-
-    #if SIMDUTF_CPLUSPLUS23
-  if consteval {
-    return scalar::utf8_to_utf16::convert_valid<endianness::LITTLE>(
-        valid_utf8_input.data(), valid_utf8_input.size(), utf16_output.data());
-  } else
-    #endif
-  {
-    return convert_valid_utf8_to_utf16le(
-        reinterpret_cast<const char *>(valid_utf8_input.data()),
-        valid_utf8_input.size(), utf16_output.data());
-  }
-}
-  #endif // SIMDUTF_SPAN
-
-/**
- * Convert valid UTF-8 string into UTF-16BE string.
- *
- * This function assumes that the input string is valid UTF-8.
- *
- * @param input         the UTF-8 string to convert
- * @param length        the length of the string in bytes
- * @param utf16_buffer  the pointer to buffer that can hold conversion result
- * @return the number of written char16_t
- */
-simdutf_warn_unused size_t convert_valid_utf8_to_utf16be(
-    const char *input, size_t length, char16_t *utf16_buffer) noexcept;
-  #if SIMDUTF_SPAN
-simdutf_really_inline simdutf_warn_unused simdutf_constexpr23 size_t
-convert_valid_utf8_to_utf16be(
-    const detail::input_span_of_byte_like auto &valid_utf8_input,
-    std::span<char16_t> utf16_output) noexcept {
-    #if SIMDUTF_CPLUSPLUS23
-  if consteval {
-    return scalar::utf8_to_utf16::convert_valid<endianness::BIG>(
-        valid_utf8_input.data(), valid_utf8_input.size(), utf16_output.data());
-  } else
-    #endif
-  {
-    return convert_valid_utf8_to_utf16be(
-        reinterpret_cast<const char *>(valid_utf8_input.data()),
-        valid_utf8_input.size(), utf16_output.data());
-  }
-}
-  #endif // SIMDUTF_SPAN
-#endif   // SIMDUTF_FEATURE_UTF8 && SIMDUTF_FEATURE_UTF16
-
-#if SIMDUTF_FEATURE_UTF8 && SIMDUTF_FEATURE_UTF32
-/**
- * Convert valid UTF-8 string into UTF-32 string.
- *
- * This function assumes that the input string is valid UTF-8.
- *
- * @param input         the UTF-8 string to convert
- * @param length        the length of the string in bytes
- * @param utf32_buffer  the pointer to buffer that can hold conversion result
- * @return the number of written char32_t
- */
-simdutf_warn_unused size_t convert_valid_utf8_to_utf32(
-    const char *input, size_t length, char32_t *utf32_buffer) noexcept;
-  #if SIMDUTF_SPAN
-simdutf_really_inline simdutf_warn_unused simdutf_constexpr23 size_t
-convert_valid_utf8_to_utf32(
-    const detail::input_span_of_byte_like auto &valid_utf8_input,
-    std::span<char32_t> utf32_output) noexcept {
-    #if SIMDUTF_CPLUSPLUS23
-  if consteval {
-    return scalar::utf8_to_utf32::convert_valid(
-        valid_utf8_input.data(), valid_utf8_input.size(), utf32_output.data());
-  } else
-    #endif
-  {
-    return convert_valid_utf8_to_utf32(
-        reinterpret_cast<const char *>(valid_utf8_input.data()),
-        valid_utf8_input.size(), utf32_output.data());
-  }
-}
-  #endif // SIMDUTF_SPAN
-#endif   // SIMDUTF_FEATURE_UTF8 && SIMDUTF_FEATURE_UTF32
-
-#if SIMDUTF_FEATURE_UTF8 && SIMDUTF_FEATURE_LATIN1
-/**
- * Return the number of bytes that this Latin1 string would require in UTF-8
- * format.
- *
- * @param input         the Latin1 string to convert
- * @param length        the length of the string bytes
- * @return the number of bytes required to encode the Latin1 string as UTF-8
- */
-simdutf_warn_unused size_t utf8_length_from_latin1(const char *input,
-                                                   size_t length) noexcept;
-  #if SIMDUTF_SPAN
-simdutf_really_inline simdutf_warn_unused simdutf_constexpr23 size_t
-utf8_length_from_latin1(
-    const detail::input_span_of_byte_like auto &latin1_input) noexcept {
-    #if SIMDUTF_CPLUSPLUS23
-  if consteval {
-    return scalar::latin1_to_utf8::utf8_length_from_latin1(latin1_input.data(),
-                                                           latin1_input.size());
-  } else
-    #endif
-  {
-    return utf8_length_from_latin1(
-        reinterpret_cast<const char *>(latin1_input.data()),
-        latin1_input.size());
-  }
-}
-  #endif // SIMDUTF_SPAN
-
-/**
- * Compute the number of bytes that this UTF-8 string would require in Latin1
- * format.
- *
- * This function does not validate the input. It is acceptable to pass invalid
- * UTF-8 strings but in such cases the result is implementation defined.
- *
- * This function is not BOM-aware.
- *
- * @param input         the UTF-8 string to convert
- * @param length        the length of the string in byte
- * @return the number of bytes required to encode the UTF-8 string as Latin1
- */
-simdutf_warn_unused size_t latin1_length_from_utf8(const char *input,
-                                                   size_t length) noexcept;
-  #if SIMDUTF_SPAN
-simdutf_really_inline simdutf_warn_unused simdutf_constexpr23 size_t
-latin1_length_from_utf8(
-    const detail::input_span_of_byte_like auto &valid_utf8_input) noexcept {
-    #if SIMDUTF_CPLUSPLUS23
-  if consteval {
-    return scalar::utf8::count_code_points(valid_utf8_input.data(),
-                                           valid_utf8_input.size());
-  } else
-    #endif
-  {
-    return latin1_length_from_utf8(
-        reinterpret_cast<const char *>(valid_utf8_input.data()),
-        valid_utf8_input.size());
-  }
-}
-  #endif // SIMDUTF_SPAN
-#endif   // SIMDUTF_FEATURE_UTF8 && SIMDUTF_FEATURE_LATIN1
-
-#if SIMDUTF_FEATURE_UTF8 && SIMDUTF_FEATURE_UTF16
-/**
- * Compute the number of 2-byte code units that this UTF-8 string would require
- * in UTF-16LE format.
- *
- * This function does not validate the input. It is acceptable to pass invalid
- * UTF-8 strings but in such cases the result is implementation defined.
- *
- * This function is not BOM-aware.
- *
- * @param input         the UTF-8 string to process
- * @param length        the length of the string in bytes
- * @return the number of char16_t code units required to encode the UTF-8 string
- * as UTF-16LE
- */
-simdutf_warn_unused size_t utf16_length_from_utf8(const char *input,
-                                                  size_t length) noexcept;
-  #if SIMDUTF_SPAN
-simdutf_really_inline simdutf_warn_unused simdutf_constexpr23 size_t
-utf16_length_from_utf8(
-    const detail::input_span_of_byte_like auto &valid_utf8_input) noexcept {
-    #if SIMDUTF_CPLUSPLUS23
-  if consteval {
-    return scalar::utf8::utf16_length_from_utf8(valid_utf8_input.data(),
-                                                valid_utf8_input.size());
-  } else
-    #endif
-  {
-    return utf16_length_from_utf8(
-        reinterpret_cast<const char *>(valid_utf8_input.data()),
-        valid_utf8_input.size());
-  }
-}
-  #endif // SIMDUTF_SPAN
-#endif   // SIMDUTF_FEATURE_UTF8 && SIMDUTF_FEATURE_UTF16
-
-#if SIMDUTF_FEATURE_UTF8 && SIMDUTF_FEATURE_UTF32
-/**
- * Compute the number of 4-byte code units that this UTF-8 string would require
- * in UTF-32 format.
- *
- * This function is equivalent to count_utf8
- *
- * This function does not validate the input. It is acceptable to pass invalid
- * UTF-8 strings but in such cases the result is implementation defined.
- *
- * This function is not BOM-aware.
- *
- * @param input         the UTF-8 string to process
- * @param length        the length of the string in bytes
- * @return the number of char32_t code units required to encode the UTF-8 string
- * as UTF-32
- */
-simdutf_warn_unused size_t utf32_length_from_utf8(const char *input,
-                                                  size_t length) noexcept;
-  #if SIMDUTF_SPAN
-simdutf_really_inline simdutf_warn_unused simdutf_constexpr23 size_t
-utf32_length_from_utf8(
-    const detail::input_span_of_byte_like auto &valid_utf8_input) noexcept {
-
-    #if SIMDUTF_CPLUSPLUS23
-  if consteval {
-    return scalar::utf8::count_code_points(valid_utf8_input.data(),
-                                           valid_utf8_input.size());
-  } else
-    #endif
-  {
-    return utf32_length_from_utf8(
-        reinterpret_cast<const char *>(valid_utf8_input.data()),
-        valid_utf8_input.size());
-  }
-}
-  #endif // SIMDUTF_SPAN
-#endif   // SIMDUTF_FEATURE_UTF8 && SIMDUTF_FEATURE_UTF32
-
-#if SIMDUTF_FEATURE_UTF8 && SIMDUTF_FEATURE_UTF16
-/**
- * Using native endianness, convert possibly broken UTF-16 string into UTF-8
- * string.
- *
- * During the conversion also validation of the input string is done.
- * This function is suitable to work with inputs from untrusted sources.
- *
- * This function is not BOM-aware.
- *
- * @param input         the UTF-16 string to convert
- * @param length        the length of the string in 2-byte code units (char16_t)
- * @param utf8_buffer   the pointer to buffer that can hold conversion result
- * @return number of written code units; 0 if input is not a valid UTF-16LE
- * string
- */
-simdutf_warn_unused size_t convert_utf16_to_utf8(const char16_t *input,
-                                                 size_t length,
-                                                 char *utf8_buffer) noexcept;
-  #if SIMDUTF_SPAN
-simdutf_really_inline simdutf_warn_unused simdutf_constexpr23 size_t
-convert_utf16_to_utf8(
-    std::span<const char16_t> utf16_input,
-    detail::output_span_of_byte_like auto &&utf8_output) noexcept {
-    #if SIMDUTF_CPLUSPLUS23
-  if consteval {
-    return scalar::utf16_to_utf8::convert<endianness::NATIVE>(
-        utf16_input.data(), utf16_input.size(), utf8_output.data());
-  } else
-    #endif
-  {
-    return convert_utf16_to_utf8(utf16_input.data(), utf16_input.size(),
-                                 reinterpret_cast<char *>(utf8_output.data()));
-  }
-}
-  #endif // SIMDUTF_SPAN
-
-/**
- * Using native endianness, convert possibly broken UTF-16 string into UTF-8
- * string with output limit.
- *
- * We write as many characters as possible into the output buffer,
- *
- * During the conversion also validation of the input string is done.
- * This function is suitable to work with inputs from untrusted sources.
- *
- * This function is not BOM-aware.
- *
- *
- * @param input         the UTF-16 string to convert
- * @param length        the length of the string in 16-bit code units (char16_t)
- * @param utf8_output  	the pointer to buffer that can hold conversion result
- * @param utf8_len      the maximum output length
- * @return the number of written char; 0 if conversion is not possible
- */
-simdutf_warn_unused size_t convert_utf16_to_utf8_safe(const char16_t *input,
-                                                      size_t length,
-                                                      char *utf8_output,
-                                                      size_t utf8_len) noexcept;
-  #if SIMDUTF_SPAN
-simdutf_really_inline simdutf_warn_unused simdutf_constexpr23 size_t
-convert_utf16_to_utf8_safe(
-    std::span<const char16_t> utf16_input,
-    detail::output_span_of_byte_like auto &&utf8_output) noexcept {
-      // implementation note: outputspan is a forwarding ref to avoid copying
-      // and allow both lvalues and rvalues. std::span can be copied without
-      // problems, but std::vector should not, and this function should accept
-      // both. it will allow using an owning rvalue ref (example: passing a
-      // temporary std::string) as output, but the user will quickly find out
-      // that he has no way of getting the data out of the object in that case.
-    #if SIMDUTF_CPLUSPLUS23
-  if consteval {
-    const full_result r =
-        scalar::utf16_to_utf8::convert_with_errors<endianness::NATIVE, true>(
-            utf16_input.data(), utf16_input.size(), utf8_output.data(),
-            utf8_output.size());
-    if (r.error != error_code::SUCCESS &&
-        r.error != error_code::OUTPUT_BUFFER_TOO_SMALL) {
-      return 0;
-    }
-    return r.output_count;
-  } else
-    #endif
-  {
-    return convert_utf16_to_utf8_safe(
-        utf16_input.data(), utf16_input.size(),
-        reinterpret_cast<char *>(utf8_output.data()), utf8_output.size());
-  }
-}
-  #endif // SIMDUTF_SPAN
-#endif   // SIMDUTF_FEATURE_UTF8 && SIMDUTF_FEATURE_UTF16
-
-#if SIMDUTF_FEATURE_UTF16 && SIMDUTF_FEATURE_LATIN1
-/**
- * Using native endianness, convert possibly broken UTF-16 string into Latin1
- * string.
- *
- * During the conversion also validation of the input string is done.
- * This function is suitable to work with inputs from untrusted sources.
- *
- * This function is not BOM-aware.
- *
- * @param input         the UTF-16 string to convert
- * @param length        the length of the string in 2-byte code units (char16_t)
- * @param latin1_buffer   the pointer to buffer that can hold conversion result
- * @return number of written code units; 0 if input is not a valid UTF-16 string
- * or if it cannot be represented as Latin1
- */
-simdutf_warn_unused size_t convert_utf16_to_latin1(
-    const char16_t *input, size_t length, char *latin1_buffer) noexcept;
-  #if SIMDUTF_SPAN
-simdutf_really_inline simdutf_warn_unused simdutf_constexpr23 size_t
-convert_utf16_to_latin1(
-    std::span<const char16_t> utf16_input,
-    detail::output_span_of_byte_like auto &&latin1_output) noexcept {
-    #if SIMDUTF_CPLUSPLUS23
-  if consteval {
-    return scalar::utf16_to_latin1::convert<endianness::NATIVE>(
-        utf16_input.data(), utf16_input.size(), latin1_output.data());
-  } else
-    #endif
-  {
-    return convert_utf16_to_latin1(
-        utf16_input.data(), utf16_input.size(),
-        reinterpret_cast<char *>(latin1_output.data()));
-  }
-}
-  #endif // SIMDUTF_SPAN
-
-/**
- * Convert possibly broken UTF-16LE string into Latin1 string.
- * If the string cannot be represented as Latin1, an error
- * is returned.
- *
- * During the conversion also validation of the input string is done.
- * This function is suitable to work with inputs from untrusted sources.
- *
- * This function is not BOM-aware.
- *
- * @param input         the UTF-16LE string to convert
- * @param length        the length of the string in 2-byte code units (char16_t)
- * @param latin1_buffer   the pointer to buffer that can hold conversion result
- * @return number of written code units; 0 if input is not a valid UTF-16LE
- * string or if it cannot be represented as Latin1
- */
-simdutf_warn_unused size_t convert_utf16le_to_latin1(
-    const char16_t *input, size_t length, char *latin1_buffer) noexcept;
-  #if SIMDUTF_SPAN
-simdutf_really_inline simdutf_warn_unused simdutf_constexpr23 size_t
-convert_utf16le_to_latin1(
-    std::span<const char16_t> utf16_input,
-    detail::output_span_of_byte_like auto &&latin1_output) noexcept {
-    #if SIMDUTF_CPLUSPLUS23
-  if consteval {
-    return scalar::utf16_to_latin1::convert<endianness::LITTLE>(
-        utf16_input.data(), utf16_input.size(), latin1_output.data());
-  } else
-    #endif
-  {
-    return convert_utf16le_to_latin1(
-        utf16_input.data(), utf16_input.size(),
-        reinterpret_cast<char *>(latin1_output.data()));
-  }
-}
-  #endif // SIMDUTF_SPAN
-
-/**
- * Convert possibly broken UTF-16BE string into Latin1 string.
- *
- * During the conversion also validation of the input string is done.
- * This function is suitable to work with inputs from untrusted sources.
- *
- * This function is not BOM-aware.
- *
- * @param input         the UTF-16BE string to convert
- * @param length        the length of the string in 2-byte code units (char16_t)
- * @param latin1_buffer   the pointer to buffer that can hold conversion result
- * @return number of written code units; 0 if input is not a valid UTF-16BE
- * string or if it cannot be represented as Latin1
- */
-simdutf_warn_unused size_t convert_utf16be_to_latin1(
-    const char16_t *input, size_t length, char *latin1_buffer) noexcept;
-  #if SIMDUTF_SPAN
-simdutf_really_inline simdutf_warn_unused simdutf_constexpr23 size_t
-convert_utf16be_to_latin1(
-    std::span<const char16_t> utf16_input,
-    detail::output_span_of_byte_like auto &&latin1_output) noexcept {
-    #if SIMDUTF_CPLUSPLUS23
-  if consteval {
-    return scalar::utf16_to_latin1::convert<endianness::BIG>(
-        utf16_input.data(), utf16_input.size(), latin1_output.data());
-  } else
-    #endif
-  {
-    return convert_utf16be_to_latin1(
-        utf16_input.data(), utf16_input.size(),
-        reinterpret_cast<char *>(latin1_output.data()));
-  }
-}
-  #endif // SIMDUTF_SPAN
-#endif   // SIMDUTF_FEATURE_UTF16 && SIMDUTF_FEATURE_LATIN1
-
-#if SIMDUTF_FEATURE_UTF8 && SIMDUTF_FEATURE_UTF16
-/**
- * Convert possibly broken UTF-16LE string into UTF-8 string.
- *
- * During the conversion also validation of the input string is done.
- * This function is suitable to work with inputs from untrusted sources.
- *
- * This function is not BOM-aware.
- *
- * @param input         the UTF-16LE string to convert
- * @param length        the length of the string in 2-byte code units (char16_t)
- * @param utf8_buffer   the pointer to buffer that can hold conversion result
- * @return number of written code units; 0 if input is not a valid UTF-16LE
- * string
- */
-simdutf_warn_unused size_t convert_utf16le_to_utf8(const char16_t *input,
-                                                   size_t length,
-                                                   char *utf8_buffer) noexcept;
-  #if SIMDUTF_SPAN
-simdutf_really_inline simdutf_warn_unused simdutf_constexpr23 size_t
-convert_utf16le_to_utf8(
-    std::span<const char16_t> utf16_input,
-    detail::output_span_of_byte_like auto &&utf8_output) noexcept {
-    #if SIMDUTF_CPLUSPLUS23
-  if consteval {
-    return scalar::utf16_to_utf8::convert<endianness::LITTLE>(
-        utf16_input.data(), utf16_input.size(), utf8_output.data());
-  } else
-    #endif
-  {
-    return convert_utf16le_to_utf8(
-        utf16_input.data(), utf16_input.size(),
-        reinterpret_cast<char *>(utf8_output.data()));
-  }
-}
-  #endif // SIMDUTF_SPAN
-
-/**
- * Convert possibly broken UTF-16BE string into UTF-8 string.
- *
- * During the conversion also validation of the input string is done.
- * This function is suitable to work with inputs from untrusted sources.
- *
- * This function is not BOM-aware.
- *
- * @param input         the UTF-16BE string to convert
- * @param length        the length of the string in 2-byte code units (char16_t)
- * @param utf8_buffer   the pointer to buffer that can hold conversion result
- * @return number of written code units; 0 if input is not a valid UTF-16LE
- * string
- */
-simdutf_warn_unused size_t convert_utf16be_to_utf8(const char16_t *input,
-                                                   size_t length,
-                                                   char *utf8_buffer) noexcept;
-  #if SIMDUTF_SPAN
-simdutf_really_inline simdutf_warn_unused simdutf_constexpr23 size_t
-convert_utf16be_to_utf8(
-    std::span<const char16_t> utf16_input,
-    detail::output_span_of_byte_like auto &&utf8_output) noexcept {
-    #if SIMDUTF_CPLUSPLUS23
-  if consteval {
-    return scalar::utf16_to_utf8::convert<endianness::BIG>(
-        utf16_input.data(), utf16_input.size(), utf8_output.data());
-  } else
-    #endif
-  {
-    return convert_utf16be_to_utf8(
-        utf16_input.data(), utf16_input.size(),
-        reinterpret_cast<char *>(utf8_output.data()));
-  }
-}
-  #endif // SIMDUTF_SPAN
-#endif   // SIMDUTF_FEATURE_UTF8 && SIMDUTF_FEATURE_UTF16
-
-#if SIMDUTF_FEATURE_UTF16 && SIMDUTF_FEATURE_LATIN1
-/**
- * Using native endianness, convert possibly broken UTF-16 string into Latin1
- * string.
- *
- * During the conversion also validation of the input string is done.
- * This function is suitable to work with inputs from untrusted sources.
- * This function is not BOM-aware.
- *
- * @param input         the UTF-16 string to convert
- * @param length        the length of the string in 2-byte code units (char16_t)
- * @param latin1_buffer   the pointer to buffer that can hold conversion result
- * @return a result pair struct (of type simdutf::result containing the two
- * fields error and count) with an error code and either position of the error
- * (in the input in code units) if any, or the number of char written if
- * successful.
- */
-simdutf_warn_unused result convert_utf16_to_latin1_with_errors(
-    const char16_t *input, size_t length, char *latin1_buffer) noexcept;
-  #if SIMDUTF_SPAN
-simdutf_really_inline simdutf_warn_unused simdutf_constexpr23 result
-convert_utf16_to_latin1_with_errors(
-    std::span<const char16_t> utf16_input,
-    detail::output_span_of_byte_like auto &&latin1_output) noexcept {
-    #if SIMDUTF_CPLUSPLUS23
-  if consteval {
-    return scalar::utf16_to_latin1::convert_with_errors<endianness::NATIVE>(
-        utf16_input.data(), utf16_input.size(), latin1_output.data());
-  } else
-    #endif
-  {
-    return convert_utf16_to_latin1_with_errors(
-        utf16_input.data(), utf16_input.size(),
-        reinterpret_cast<char *>(latin1_output.data()));
-  }
-}
-  #endif // SIMDUTF_SPAN
-
-/**
- * Convert possibly broken UTF-16LE string into Latin1 string.
- *
- * During the conversion also validation of the input string is done.
- * This function is suitable to work with inputs from untrusted sources.
- * This function is not BOM-aware.
- *
- * @param input         the UTF-16LE string to convert
- * @param length        the length of the string in 2-byte code units (char16_t)
- * @param latin1_buffer   the pointer to buffer that can hold conversion result
- * @return a result pair struct (of type simdutf::result containing the two
- * fields error and count) with an error code and either position of the error
- * (in the input in code units) if any, or the number of char written if
- * successful.
- */
-simdutf_warn_unused result convert_utf16le_to_latin1_with_errors(
-    const char16_t *input, size_t length, char *latin1_buffer) noexcept;
-  #if SIMDUTF_SPAN
-simdutf_really_inline simdutf_warn_unused simdutf_constexpr23 result
-convert_utf16le_to_latin1_with_errors(
-    std::span<const char16_t> utf16_input,
-    detail::output_span_of_byte_like auto &&latin1_output) noexcept {
-    #if SIMDUTF_CPLUSPLUS23
-  if consteval {
-    return scalar::utf16_to_latin1::convert_with_errors<endianness::LITTLE>(
-        utf16_input.data(), utf16_input.size(), latin1_output.data());
-  } else
-    #endif
-  {
-    return convert_utf16le_to_latin1_with_errors(
-        utf16_input.data(), utf16_input.size(),
-        reinterpret_cast<char *>(latin1_output.data()));
-  }
-}
-  #endif // SIMDUTF_SPAN
-
-/**
- * Convert possibly broken UTF-16BE string into Latin1 string.
- * If the string cannot be represented as Latin1, an error
- * is returned.
- *
- * During the conversion also validation of the input string is done.
- * This function is suitable to work with inputs from untrusted sources.
- * This function is not BOM-aware.
- *
- * @param input         the UTF-16BE string to convert
- * @param length        the length of the string in 2-byte code units (char16_t)
- * @param latin1_buffer   the pointer to buffer that can hold conversion result
- * @return a result pair struct (of type simdutf::result containing the two
- * fields error and count) with an error code and either position of the error
- * (in the input in code units) if any, or the number of char written if
- * successful.
- */
-simdutf_warn_unused result convert_utf16be_to_latin1_with_errors(
-    const char16_t *input, size_t length, char *latin1_buffer) noexcept;
-  #if SIMDUTF_SPAN
-simdutf_really_inline simdutf_warn_unused simdutf_constexpr23 result
-convert_utf16be_to_latin1_with_errors(
-    std::span<const char16_t> utf16_input,
-    detail::output_span_of_byte_like auto &&latin1_output) noexcept {
-    #if SIMDUTF_CPLUSPLUS23
-  if consteval {
-    return scalar::utf16_to_latin1::convert_with_errors<endianness::BIG>(
-        utf16_input.data(), utf16_input.size(), latin1_output.data());
-  } else
-    #endif
-  {
-    return convert_utf16be_to_latin1_with_errors(
-        utf16_input.data(), utf16_input.size(),
-        reinterpret_cast<char *>(latin1_output.data()));
-  }
-}
-  #endif // SIMDUTF_SPAN
-#endif   // SIMDUTF_FEATURE_UTF16 && SIMDUTF_FEATURE_LATIN1
-
-#if SIMDUTF_FEATURE_UTF8 && SIMDUTF_FEATURE_UTF16
-/**
- * Using native endianness, convert possibly broken UTF-16 string into UTF-8
- * string and stop on error.
- *
- * During the conversion also validation of the input string is done.
- * This function is suitable to work with inputs from untrusted sources.
- *
- * This function is not BOM-aware.
- *
- * @param input         the UTF-16 string to convert
- * @param length        the length of the string in 2-byte code units (char16_t)
- * @param utf8_buffer   the pointer to buffer that can hold conversion result
- * @return a result pair struct (of type simdutf::result containing the two
- * fields error and count) with an error code and either position of the error
- * (in the input in code units) if any, or the number of char written if
- * successful.
- */
-simdutf_warn_unused result convert_utf16_to_utf8_with_errors(
-    const char16_t *input, size_t length, char *utf8_buffer) noexcept;
-  #if SIMDUTF_SPAN
-simdutf_really_inline simdutf_warn_unused simdutf_constexpr23 result
-convert_utf16_to_utf8_with_errors(
-    std::span<const char16_t> utf16_input,
-    detail::output_span_of_byte_like auto &&utf8_output) noexcept {
-    #if SIMDUTF_CPLUSPLUS23
-  if consteval {
-    return scalar::utf16_to_utf8::convert_with_errors<endianness::NATIVE>(
-        utf16_input.data(), utf16_input.size(), utf8_output.data());
-  } else
-    #endif
-  {
-    return convert_utf16_to_utf8_with_errors(
-        utf16_input.data(), utf16_input.size(),
-        reinterpret_cast<char *>(utf8_output.data()));
-  }
-}
-  #endif // SIMDUTF_SPAN
-
-/**
- * Convert possibly broken UTF-16LE string into UTF-8 string and stop on error.
- *
- * During the conversion also validation of the input string is done.
- * This function is suitable to work with inputs from untrusted sources.
- *
- * This function is not BOM-aware.
- *
- * @param input         the UTF-16LE string to convert
- * @param length        the length of the string in 2-byte code units (char16_t)
- * @param utf8_buffer   the pointer to buffer that can hold conversion result
- * @return a result pair struct (of type simdutf::result containing the two
- * fields error and count) with an error code and either position of the error
- * (in the input in code units) if any, or the number of char written if
- * successful.
- */
-simdutf_warn_unused result convert_utf16le_to_utf8_with_errors(
-    const char16_t *input, size_t length, char *utf8_buffer) noexcept;
-  #if SIMDUTF_SPAN
-simdutf_really_inline simdutf_warn_unused simdutf_constexpr23 result
-convert_utf16le_to_utf8_with_errors(
-    std::span<const char16_t> utf16_input,
-    detail::output_span_of_byte_like auto &&utf8_output) noexcept {
-    #if SIMDUTF_CPLUSPLUS23
-  if consteval {
-    return scalar::utf16_to_utf8::convert_with_errors<endianness::LITTLE>(
-        utf16_input.data(), utf16_input.size(), utf8_output.data());
-  } else
-    #endif
-  {
-    return convert_utf16le_to_utf8_with_errors(
-        utf16_input.data(), utf16_input.size(),
-        reinterpret_cast<char *>(utf8_output.data()));
-  }
-}
-  #endif // SIMDUTF_SPAN
-
-/**
- * Convert possibly broken UTF-16BE string into UTF-8 string and stop on error.
- *
- * During the conversion also validation of the input string is done.
- * This function is suitable to work with inputs from untrusted sources.
- *
- * This function is not BOM-aware.
- *
- * @param input         the UTF-16BE string to convert
- * @param length        the length of the string in 2-byte code units (char16_t)
- * @param utf8_buffer   the pointer to buffer that can hold conversion result
- * @return a result pair struct (of type simdutf::result containing the two
- * fields error and count) with an error code and either position of the error
- * (in the input in code units) if any, or the number of char written if
- * successful.
- */
-simdutf_warn_unused result convert_utf16be_to_utf8_with_errors(
-    const char16_t *input, size_t length, char *utf8_buffer) noexcept;
-  #if SIMDUTF_SPAN
-simdutf_really_inline simdutf_warn_unused simdutf_constexpr23 result
-convert_utf16be_to_utf8_with_errors(
-    std::span<const char16_t> utf16_input,
-    detail::output_span_of_byte_like auto &&utf8_output) noexcept {
-    #if SIMDUTF_CPLUSPLUS23
-  if consteval {
-    return scalar::utf16_to_utf8::convert_with_errors<endianness::BIG>(
-        utf16_input.data(), utf16_input.size(), utf8_output.data());
-  } else
-    #endif
-  {
-    return convert_utf16be_to_utf8_with_errors(
-        utf16_input.data(), utf16_input.size(),
-        reinterpret_cast<char *>(utf8_output.data()));
-  }
-}
-  #endif // SIMDUTF_SPAN
-
-/**
- * Using native endianness, convert valid UTF-16 string into UTF-8 string.
- *
- * This function assumes that the input string is valid UTF-16.
- *
- * This function is not BOM-aware.
- *
- * @param input         the UTF-16 string to convert
- * @param length        the length of the string in 2-byte code units (char16_t)
- * @param utf8_buffer   the pointer to a buffer that can hold the conversion
- * result
- * @return number of written code units; 0 if conversion is not possible
- */
-simdutf_warn_unused size_t convert_valid_utf16_to_utf8(
-    const char16_t *input, size_t length, char *utf8_buffer) noexcept;
-  #if SIMDUTF_SPAN
-simdutf_really_inline simdutf_warn_unused simdutf_constexpr23 size_t
-convert_valid_utf16_to_utf8(
-    std::span<const char16_t> valid_utf16_input,
-    detail::output_span_of_byte_like auto &&utf8_output) noexcept {
-    #if SIMDUTF_CPLUSPLUS23
-  if consteval {
-    return scalar::utf16_to_utf8::convert_valid<endianness::NATIVE>(
-        valid_utf16_input.data(), valid_utf16_input.size(), utf8_output.data());
-  } else
-    #endif
-  {
-    return convert_valid_utf16_to_utf8(
-        valid_utf16_input.data(), valid_utf16_input.size(),
-        reinterpret_cast<char *>(utf8_output.data()));
-  }
-}
-  #endif // SIMDUTF_SPAN
-#endif   // SIMDUTF_FEATURE_UTF8 && SIMDUTF_FEATURE_UTF16
-
-#if SIMDUTF_FEATURE_UTF16 && SIMDUTF_FEATURE_LATIN1
-/**
- * Using native endianness, convert UTF-16 string into Latin1 string.
- *
- * This function assumes that the input string is valid UTF-16 and that it can
- * be represented as Latin1. If you violate this assumption, the result is
- * implementation defined and may include system-dependent behavior such as
- * crashes.
- *
- * This function is for expert users only and not part of our public API. Use
- * convert_utf16_to_latin1 instead. The function may be removed from the library
- * in the future.
- *
- * This function is not BOM-aware.
- *
- * @param input         the UTF-16 string to convert
- * @param length        the length of the string in 2-byte code units (char16_t)
- * @param latin1_buffer   the pointer to buffer that can hold conversion result
- * @return number of written code units; 0 if conversion is not possible
- */
-simdutf_warn_unused size_t convert_valid_utf16_to_latin1(
-    const char16_t *input, size_t length, char *latin1_buffer) noexcept;
-  #if SIMDUTF_SPAN
-simdutf_really_inline simdutf_warn_unused simdutf_constexpr23 size_t
-convert_valid_utf16_to_latin1(
-    std::span<const char16_t> valid_utf16_input,
-    detail::output_span_of_byte_like auto &&latin1_output) noexcept {
-    #if SIMDUTF_CPLUSPLUS23
-  if consteval {
-    return scalar::utf16_to_latin1::convert_valid_impl<endianness::NATIVE>(
-        detail::constexpr_cast_ptr<uint16_t>(valid_utf16_input.data()),
-        valid_utf16_input.size(),
-        detail::constexpr_cast_writeptr<char>(latin1_output.data()));
-  } else
-    #endif
-  {
-    return convert_valid_utf16_to_latin1(
-        valid_utf16_input.data(), valid_utf16_input.size(),
-        reinterpret_cast<char *>(latin1_output.data()));
-  }
-}
-  #endif // SIMDUTF_SPAN
-
-/**
- * Convert valid UTF-16LE string into Latin1 string.
- *
- * This function assumes that the input string is valid UTF-16LE and that it can
- * be represented as Latin1. If you violate this assumption, the result is
- * implementation defined and may include system-dependent behavior such as
- * crashes.
- *
- * This function is for expert users only and not part of our public API. Use
- * convert_utf16le_to_latin1 instead. The function may be removed from the
- * library in the future.
- *
- * This function is not BOM-aware.
- *
- * @param input         the UTF-16LE string to convert
- * @param length        the length of the string in 2-byte code units (char16_t)
- * @param latin1_buffer   the pointer to buffer that can hold conversion result
- * @return number of written code units; 0 if conversion is not possible
- */
-simdutf_warn_unused size_t convert_valid_utf16le_to_latin1(
-    const char16_t *input, size_t length, char *latin1_buffer) noexcept;
-  #if SIMDUTF_SPAN
-simdutf_really_inline simdutf_constexpr23 simdutf_warn_unused size_t
-convert_valid_utf16le_to_latin1(
-    std::span<const char16_t> valid_utf16_input,
-    detail::output_span_of_byte_like auto &&latin1_output) noexcept {
-    #if SIMDUTF_CPLUSPLUS23
-  if consteval {
-    return scalar::utf16_to_latin1::convert_valid_impl<endianness::LITTLE>(
-        detail::constexpr_cast_ptr<uint16_t>(valid_utf16_input.data()),
-        valid_utf16_input.size(),
-        detail::constexpr_cast_writeptr<char>(latin1_output.data()));
-  } else
-    #endif
-  {
-    return convert_valid_utf16le_to_latin1(
-        valid_utf16_input.data(), valid_utf16_input.size(),
-        reinterpret_cast<char *>(latin1_output.data()));
-  }
-}
-  #endif // SIMDUTF_SPAN
-
-/**
- * Convert valid UTF-16BE string into Latin1 string.
- *
- * This function assumes that the input string is valid UTF-16BE and that it can
- * be represented as Latin1. If you violate this assumption, the result is
- * implementation defined and may include system-dependent behavior such as
- * crashes.
- *
- * This function is for expert users only and not part of our public API. Use
- * convert_utf16be_to_latin1 instead. The function may be removed from the
- * library in the future.
- *
- * This function is not BOM-aware.
- *
- * @param input         the UTF-16BE string to convert
- * @param length        the length of the string in 2-byte code units (char16_t)
- * @param latin1_buffer   the pointer to buffer that can hold conversion result
- * @return number of written code units; 0 if conversion is not possible
- */
-simdutf_warn_unused size_t convert_valid_utf16be_to_latin1(
-    const char16_t *input, size_t length, char *latin1_buffer) noexcept;
-  #if SIMDUTF_SPAN
-simdutf_really_inline simdutf_constexpr23 simdutf_warn_unused size_t
-convert_valid_utf16be_to_latin1(
-    std::span<const char16_t> valid_utf16_input,
-    detail::output_span_of_byte_like auto &&latin1_output) noexcept {
-    #if SIMDUTF_CPLUSPLUS23
-  if consteval {
-    return scalar::utf16_to_latin1::convert_valid_impl<endianness::BIG>(
-        detail::constexpr_cast_ptr<uint16_t>(valid_utf16_input.data()),
-        valid_utf16_input.size(),
-        detail::constexpr_cast_writeptr<char>(latin1_output.data()));
-  } else
-    #endif
-  {
-    return convert_valid_utf16be_to_latin1(
-        valid_utf16_input.data(), valid_utf16_input.size(),
-        reinterpret_cast<char *>(latin1_output.data()));
-  }
-}
-  #endif // SIMDUTF_SPAN
-#endif   // SIMDUTF_FEATURE_UTF16 && SIMDUTF_FEATURE_LATIN1
-
-#if SIMDUTF_FEATURE_UTF8 && SIMDUTF_FEATURE_UTF16
-/**
- * Convert valid UTF-16LE string into UTF-8 string.
- *
- * This function assumes that the input string is valid UTF-16LE
- *
- * This function is not BOM-aware.
- *
- * @param input         the UTF-16LE string to convert
- * @param length        the length of the string in 2-byte code units (char16_t)
- * @param utf8_buffer   the pointer to a buffer that can hold the conversion
- * result
- * @return number of written code units; 0 if conversion is not possible
- */
-simdutf_warn_unused size_t convert_valid_utf16le_to_utf8(
-    const char16_t *input, size_t length, char *utf8_buffer) noexcept;
-  #if SIMDUTF_SPAN
-simdutf_really_inline simdutf_warn_unused simdutf_constexpr23 size_t
-convert_valid_utf16le_to_utf8(
-    std::span<const char16_t> valid_utf16_input,
-    detail::output_span_of_byte_like auto &&utf8_output) noexcept {
-    #if SIMDUTF_CPLUSPLUS23
-  if consteval {
-    return scalar::utf16_to_utf8::convert_valid<endianness::NATIVE>(
-        valid_utf16_input.data(), valid_utf16_input.size(), utf8_output.data());
-  } else
-    #endif
-  {
-    return convert_valid_utf16le_to_utf8(
-        valid_utf16_input.data(), valid_utf16_input.size(),
-        reinterpret_cast<char *>(utf8_output.data()));
-  }
-}
-  #endif // SIMDUTF_SPAN
-
-/**
- * Convert valid UTF-16BE string into UTF-8 string.
- *
- * This function assumes that the input string is valid UTF-16BE.
- *
- * This function is not BOM-aware.
- *
- * @param input         the UTF-16BE string to convert
- * @param length        the length of the string in 2-byte code units (char16_t)
- * @param utf8_buffer   the pointer to a buffer that can hold the conversion
- * result
- * @return number of written code units; 0 if conversion is not possible
- */
-simdutf_warn_unused size_t convert_valid_utf16be_to_utf8(
-    const char16_t *input, size_t length, char *utf8_buffer) noexcept;
-  #if SIMDUTF_SPAN
-simdutf_really_inline simdutf_warn_unused simdutf_constexpr23 size_t
-convert_valid_utf16be_to_utf8(
-    std::span<const char16_t> valid_utf16_input,
-    detail::output_span_of_byte_like auto &&utf8_output) noexcept {
-    #if SIMDUTF_CPLUSPLUS23
-  if consteval {
-    return scalar::utf16_to_utf8::convert_valid<endianness::BIG>(
-        valid_utf16_input.data(), valid_utf16_input.size(), utf8_output.data());
-  } else
-    #endif
-  {
-    return convert_valid_utf16be_to_utf8(
-        valid_utf16_input.data(), valid_utf16_input.size(),
-        reinterpret_cast<char *>(utf8_output.data()));
-  }
-}
-  #endif // SIMDUTF_SPAN
-#endif   // SIMDUTF_FEATURE_UTF8 && SIMDUTF_FEATURE_UTF16
-
-#if SIMDUTF_FEATURE_UTF16 && SIMDUTF_FEATURE_UTF32
-/**
- * Using native endianness, convert possibly broken UTF-16 string into UTF-32
- * string.
- *
- * During the conversion also validation of the input string is done.
- * This function is suitable to work with inputs from untrusted sources.
- *
- * This function is not BOM-aware.
- *
- * @param input         the UTF-16 string to convert
- * @param length        the length of the string in 2-byte code units (char16_t)
- * @param utf32_buffer   the pointer to buffer that can hold conversion result
- * @return number of written code units; 0 if input is not a valid UTF-16LE
- * string
- */
-simdutf_warn_unused size_t convert_utf16_to_utf32(
-    const char16_t *input, size_t length, char32_t *utf32_buffer) noexcept;
-  #if SIMDUTF_SPAN
-simdutf_really_inline simdutf_warn_unused simdutf_constexpr23 size_t
-convert_utf16_to_utf32(std::span<const char16_t> utf16_input,
-                       std::span<char32_t> utf32_output) noexcept {
-
-    #if SIMDUTF_CPLUSPLUS23
-  if consteval {
-    return scalar::utf16_to_utf32::convert<endianness::NATIVE>(
-        utf16_input.data(), utf16_input.size(), utf32_output.data());
-  } else
-    #endif
-  {
-    return convert_utf16_to_utf32(utf16_input.data(), utf16_input.size(),
-                                  utf32_output.data());
-  }
-}
-  #endif // SIMDUTF_SPAN
-
-/**
- * Convert possibly broken UTF-16LE string into UTF-32 string.
- *
- * During the conversion also validation of the input string is done.
- * This function is suitable to work with inputs from untrusted sources.
- *
- * This function is not BOM-aware.
- *
- * @param input         the UTF-16LE string to convert
- * @param length        the length of the string in 2-byte code units (char16_t)
- * @param utf32_buffer   the pointer to buffer that can hold conversion result
- * @return number of written code units; 0 if input is not a valid UTF-16LE
- * string
- */
-simdutf_warn_unused size_t convert_utf16le_to_utf32(
-    const char16_t *input, size_t length, char32_t *utf32_buffer) noexcept;
-  #if SIMDUTF_SPAN
-simdutf_really_inline simdutf_warn_unused simdutf_constexpr23 size_t
-convert_utf16le_to_utf32(std::span<const char16_t> utf16_input,
-                         std::span<char32_t> utf32_output) noexcept {
-    #if SIMDUTF_CPLUSPLUS23
-  if consteval {
-    return scalar::utf16_to_utf32::convert<endianness::LITTLE>(
-        utf16_input.data(), utf16_input.size(), utf32_output.data());
-  } else
-    #endif
-  {
-    return convert_utf16le_to_utf32(utf16_input.data(), utf16_input.size(),
-                                    utf32_output.data());
-  }
-}
-  #endif // SIMDUTF_SPAN
-
-/**
- * Convert possibly broken UTF-16BE string into UTF-32 string.
- *
- * During the conversion also validation of the input string is done.
- * This function is suitable to work with inputs from untrusted sources.
- *
- * This function is not BOM-aware.
- *
- * @param input         the UTF-16BE string to convert
- * @param length        the length of the string in 2-byte code units (char16_t)
- * @param utf32_buffer   the pointer to buffer that can hold conversion result
- * @return number of written code units; 0 if input is not a valid UTF-16LE
- * string
- */
-simdutf_warn_unused size_t convert_utf16be_to_utf32(
-    const char16_t *input, size_t length, char32_t *utf32_buffer) noexcept;
-  #if SIMDUTF_SPAN
-simdutf_really_inline simdutf_warn_unused simdutf_constexpr23 size_t
-convert_utf16be_to_utf32(std::span<const char16_t> utf16_input,
-                         std::span<char32_t> utf32_output) noexcept {
-    #if SIMDUTF_CPLUSPLUS23
-  if consteval {
-    return scalar::utf16_to_utf32::convert<endianness::BIG>(
-        utf16_input.data(), utf16_input.size(), utf32_output.data());
-  } else
-    #endif
-  {
-    return convert_utf16be_to_utf32(utf16_input.data(), utf16_input.size(),
-                                    utf32_output.data());
-  }
-}
-  #endif // SIMDUTF_SPAN
-
-/**
- * Using native endianness, convert possibly broken UTF-16 string into
- * UTF-32 string and stop on error.
- *
- * During the conversion also validation of the input string is done.
- * This function is suitable to work with inputs from untrusted sources.
- *
- * This function is not BOM-aware.
- *
- * @param input         the UTF-16 string to convert
- * @param length        the length of the string in 2-byte code units (char16_t)
- * @param utf32_buffer   the pointer to buffer that can hold conversion result
- * @return a result pair struct (of type simdutf::result containing the two
- * fields error and count) with an error code and either position of the error
- * (in the input in code units) if any, or the number of char32_t written if
- * successful.
- */
-simdutf_warn_unused result convert_utf16_to_utf32_with_errors(
-    const char16_t *input, size_t length, char32_t *utf32_buffer) noexcept;
-  #if SIMDUTF_SPAN
-simdutf_really_inline simdutf_warn_unused simdutf_constexpr23 result
-convert_utf16_to_utf32_with_errors(std::span<const char16_t> utf16_input,
-                                   std::span<char32_t> utf32_output) noexcept {
-    #if SIMDUTF_CPLUSPLUS23
-  if consteval {
-    return scalar::utf16_to_utf32::convert_with_errors<endianness::NATIVE>(
-        utf16_input.data(), utf16_input.size(), utf32_output.data());
-  } else
-    #endif
-  {
-    return convert_utf16_to_utf32_with_errors(
-        utf16_input.data(), utf16_input.size(), utf32_output.data());
-  }
-}
-  #endif // SIMDUTF_SPAN
-
-/**
- * Convert possibly broken UTF-16LE string into UTF-32 string and stop on error.
- *
- * During the conversion also validation of the input string is done.
- * This function is suitable to work with inputs from untrusted sources.
- *
- * This function is not BOM-aware.
- *
- * @param input         the UTF-16LE string to convert
- * @param length        the length of the string in 2-byte code units (char16_t)
- * @param utf32_buffer   the pointer to buffer that can hold conversion result
- * @return a result pair struct (of type simdutf::result containing the two
- * fields error and count) with an error code and either position of the error
- * (in the input in code units) if any, or the number of char32_t written if
- * successful.
- */
-simdutf_warn_unused result convert_utf16le_to_utf32_with_errors(
-    const char16_t *input, size_t length, char32_t *utf32_buffer) noexcept;
-  #if SIMDUTF_SPAN
-simdutf_really_inline simdutf_warn_unused simdutf_constexpr23 result
-convert_utf16le_to_utf32_with_errors(
-    std::span<const char16_t> utf16_input,
-    std::span<char32_t> utf32_output) noexcept {
-    #if SIMDUTF_CPLUSPLUS23
-  if consteval {
-    return scalar::utf16_to_utf32::convert_with_errors<endianness::LITTLE>(
-        utf16_input.data(), utf16_input.size(), utf32_output.data());
-  } else
-    #endif
-  {
-    return convert_utf16le_to_utf32_with_errors(
-        utf16_input.data(), utf16_input.size(), utf32_output.data());
-  }
-}
-  #endif // SIMDUTF_SPAN
-
-/**
- * Convert possibly broken UTF-16BE string into UTF-32 string and stop on error.
- *
- * During the conversion also validation of the input string is done.
- * This function is suitable to work with inputs from untrusted sources.
- *
- * This function is not BOM-aware.
- *
- * @param input         the UTF-16BE string to convert
- * @param length        the length of the string in 2-byte code units (char16_t)
- * @param utf32_buffer   the pointer to buffer that can hold conversion result
- * @return a result pair struct (of type simdutf::result containing the two
- * fields error and count) with an error code and either position of the error
- * (in the input in code units) if any, or the number of char32_t written if
- * successful.
- */
-simdutf_warn_unused result convert_utf16be_to_utf32_with_errors(
-    const char16_t *input, size_t length, char32_t *utf32_buffer) noexcept;
-  #if SIMDUTF_SPAN
-simdutf_really_inline simdutf_warn_unused simdutf_constexpr23 result
-convert_utf16be_to_utf32_with_errors(
-    std::span<const char16_t> utf16_input,
-    std::span<char32_t> utf32_output) noexcept {
-    #if SIMDUTF_CPLUSPLUS23
-  if consteval {
-    return scalar::utf16_to_utf32::convert_with_errors<endianness::BIG>(
-        utf16_input.data(), utf16_input.size(), utf32_output.data());
-  } else
-    #endif
-  {
-    return convert_utf16be_to_utf32_with_errors(
-        utf16_input.data(), utf16_input.size(), utf32_output.data());
-  }
-}
-  #endif // SIMDUTF_SPAN
-
-/**
- * Using native endianness, convert valid UTF-16 string into UTF-32 string.
- *
- * This function assumes that the input string is valid UTF-16 (native
- * endianness).
- *
- * This function is not BOM-aware.
- *
- * @param input         the UTF-16 string to convert
- * @param length        the length of the string in 2-byte code units (char16_t)
- * @param utf32_buffer   the pointer to a buffer that can hold the conversion
- * result
- * @return number of written code units; 0 if conversion is not possible
- */
-simdutf_warn_unused size_t convert_valid_utf16_to_utf32(
-    const char16_t *input, size_t length, char32_t *utf32_buffer) noexcept;
-  #if SIMDUTF_SPAN
-simdutf_really_inline simdutf_warn_unused simdutf_constexpr23 size_t
-convert_valid_utf16_to_utf32(std::span<const char16_t> valid_utf16_input,
-                             std::span<char32_t> utf32_output) noexcept {
-    #if SIMDUTF_CPLUSPLUS23
-  if consteval {
-    return scalar::utf16_to_utf32::convert_valid<endianness::NATIVE>(
-        valid_utf16_input.data(), valid_utf16_input.size(),
-        utf32_output.data());
-  } else
-    #endif
-  {
-    return convert_valid_utf16_to_utf32(valid_utf16_input.data(),
-                                        valid_utf16_input.size(),
-                                        utf32_output.data());
-  }
-}
-  #endif // SIMDUTF_SPAN
-
-/**
- * Convert valid UTF-16LE string into UTF-32 string.
- *
- * This function assumes that the input string is valid UTF-16LE.
- *
- * This function is not BOM-aware.
- *
- * @param input         the UTF-16LE string to convert
- * @param length        the length of the string in 2-byte code units (char16_t)
- * @param utf32_buffer   the pointer to a buffer that can hold the conversion
- * result
- * @return number of written code units; 0 if conversion is not possible
- */
-simdutf_warn_unused size_t convert_valid_utf16le_to_utf32(
-    const char16_t *input, size_t length, char32_t *utf32_buffer) noexcept;
-  #if SIMDUTF_SPAN
-simdutf_really_inline simdutf_warn_unused simdutf_constexpr23 size_t
-convert_valid_utf16le_to_utf32(std::span<const char16_t> valid_utf16_input,
-                               std::span<char32_t> utf32_output) noexcept {
-    #if SIMDUTF_CPLUSPLUS23
-  if consteval {
-    return scalar::utf16_to_utf32::convert_valid<endianness::LITTLE>(
-        valid_utf16_input.data(), valid_utf16_input.size(),
-        utf32_output.data());
-  } else
-    #endif
-  {
-    return convert_valid_utf16le_to_utf32(valid_utf16_input.data(),
-                                          valid_utf16_input.size(),
-                                          utf32_output.data());
-  }
-}
-  #endif // SIMDUTF_SPAN
-
-/**
- * Convert valid UTF-16BE string into UTF-32 string.
- *
- * This function assumes that the input string is valid UTF-16LE.
- *
- * This function is not BOM-aware.
- *
- * @param input         the UTF-16BE string to convert
- * @param length        the length of the string in 2-byte code units (char16_t)
- * @param utf32_buffer   the pointer to a buffer that can hold the conversion
- * result
- * @return number of written code units; 0 if conversion is not possible
- */
-simdutf_warn_unused size_t convert_valid_utf16be_to_utf32(
-    const char16_t *input, size_t length, char32_t *utf32_buffer) noexcept;
-  #if SIMDUTF_SPAN
-simdutf_really_inline simdutf_warn_unused simdutf_constexpr23 size_t
-convert_valid_utf16be_to_utf32(std::span<const char16_t> valid_utf16_input,
-                               std::span<char32_t> utf32_output) noexcept {
-    #if SIMDUTF_CPLUSPLUS23
-  if consteval {
-    return scalar::utf16_to_utf32::convert_valid<endianness::BIG>(
-        valid_utf16_input.data(), valid_utf16_input.size(),
-        utf32_output.data());
-  } else
-    #endif
-  {
-    return convert_valid_utf16be_to_utf32(valid_utf16_input.data(),
-                                          valid_utf16_input.size(),
-                                          utf32_output.data());
-  }
-}
-  #endif // SIMDUTF_SPAN
-#endif   // SIMDUTF_FEATURE_UTF16 && SIMDUTF_FEATURE_UTF32
-
-#if SIMDUTF_FEATURE_UTF8 && SIMDUTF_FEATURE_UTF16
-/**
- * Using native endianness; Compute the number of bytes that this UTF-16
- * string would require in UTF-8 format.
- *
- * This function does not validate the input. It is acceptable to pass invalid
- * UTF-16 strings but in such cases the result is implementation defined.
- *
- * @param input         the UTF-16 string to convert
- * @param length        the length of the string in 2-byte code units (char16_t)
- * @return the number of bytes required to encode the UTF-16LE string as UTF-8
- */
-simdutf_warn_unused size_t utf8_length_from_utf16(const char16_t *input,
-                                                  size_t length) noexcept;
-  #if SIMDUTF_SPAN
-simdutf_really_inline simdutf_warn_unused simdutf_constexpr23 size_t
-utf8_length_from_utf16(std::span<const char16_t> valid_utf16_input) noexcept {
-    #if SIMDUTF_CPLUSPLUS23
-  if consteval {
-    return scalar::utf16::utf8_length_from_utf16<endianness::NATIVE>(
-        valid_utf16_input.data(), valid_utf16_input.size());
-  } else
-    #endif
-  {
-    return utf8_length_from_utf16(valid_utf16_input.data(),
-                                  valid_utf16_input.size());
-  }
-}
-  #endif // SIMDUTF_SPAN
-
-/**
- * Using native endianness; compute the number of bytes that this UTF-16
- * string would require in UTF-8 format even when the UTF-16LE content contains
- * mismatched surrogates that have to be replaced by the replacement character
- * (0xFFFD).
- *
- * @param input         the UTF-16 string to convert
- * @param length        the length of the string in 2-byte code units (char16_t)
- * @return a result pair struct (of type simdutf::result containing the two
- * fields error and count) where the count is the number of bytes required to
- * encode the UTF-16 string as UTF-8, and the error code is either SUCCESS or
- * SURROGATE. The count is correct regardless of the error field.
- * When SURROGATE is returned, it does not indicate an error in the case of this
- * function: it indicates that at least one surrogate has been encountered: the
- * surrogates may be matched or not (thus this function does not validate). If
- * the returned error code is SUCCESS, then the input contains no surrogate, is
- * in the Basic Multilingual Plane, and is necessarily valid.
- */
-simdutf_warn_unused result utf8_length_from_utf16_with_replacement(
-    const char16_t *input, size_t length) noexcept;
-  #if SIMDUTF_SPAN
-simdutf_really_inline simdutf_warn_unused simdutf_constexpr23 result
-utf8_length_from_utf16_with_replacement(
-    std::span<const char16_t> valid_utf16_input) noexcept {
-    #if SIMDUTF_CPLUSPLUS23
-  if consteval {
-    return scalar::utf16::utf8_length_from_utf16_with_replacement<
-        endianness::NATIVE>(valid_utf16_input.data(), valid_utf16_input.size());
-  } else
-    #endif
-  {
-    return utf8_length_from_utf16_with_replacement(valid_utf16_input.data(),
-                                                   valid_utf16_input.size());
-  }
-}
-  #endif // SIMDUTF_SPAN
-
-/**
- * Compute the number of bytes that this UTF-16LE string would require in UTF-8
- * format.
- *
- * This function does not validate the input. It is acceptable to pass invalid
- * UTF-16 strings but in such cases the result is implementation defined.
- *
- * @param input         the UTF-16LE string to convert
- * @param length        the length of the string in 2-byte code units (char16_t)
- * @return the number of bytes required to encode the UTF-16LE string as UTF-8
- */
-simdutf_warn_unused size_t utf8_length_from_utf16le(const char16_t *input,
-                                                    size_t length) noexcept;
-  #if SIMDUTF_SPAN
-simdutf_really_inline simdutf_constexpr23 simdutf_warn_unused size_t
-utf8_length_from_utf16le(std::span<const char16_t> valid_utf16_input) noexcept {
-    #if SIMDUTF_CPLUSPLUS23
-  if consteval {
-    return scalar::utf16::utf8_length_from_utf16<endianness::LITTLE>(
-        valid_utf16_input.data(), valid_utf16_input.size());
-  } else
-    #endif
-  {
-    return utf8_length_from_utf16le(valid_utf16_input.data(),
-                                    valid_utf16_input.size());
-  }
-}
-  #endif // SIMDUTF_SPAN
-
-/**
- * Compute the number of bytes that this UTF-16BE string would require in UTF-8
- * format.
- *
- * This function does not validate the input. It is acceptable to pass invalid
- * UTF-16 strings but in such cases the result is implementation defined.
- *
- * @param input         the UTF-16BE string to convert
- * @param length        the length of the string in 2-byte code units (char16_t)
- * @return the number of bytes required to encode the UTF-16BE string as UTF-8
- */
-simdutf_warn_unused size_t utf8_length_from_utf16be(const char16_t *input,
-                                                    size_t length) noexcept;
-  #if SIMDUTF_SPAN
-simdutf_really_inline simdutf_warn_unused simdutf_constexpr23 size_t
-utf8_length_from_utf16be(std::span<const char16_t> valid_utf16_input) noexcept {
-    #if SIMDUTF_CPLUSPLUS23
-  if consteval {
-    return scalar::utf16::utf8_length_from_utf16<endianness::BIG>(
-        valid_utf16_input.data(), valid_utf16_input.size());
-  } else
-    #endif
-  {
-    return utf8_length_from_utf16be(valid_utf16_input.data(),
-                                    valid_utf16_input.size());
-  }
-}
-  #endif // SIMDUTF_SPAN
-#endif   // SIMDUTF_FEATURE_UTF8 && SIMDUTF_FEATURE_UTF16
-
-#if SIMDUTF_FEATURE_UTF8 && SIMDUTF_FEATURE_UTF32
-/**
- * Convert possibly broken UTF-32 string into UTF-8 string.
- *
- * During the conversion also validation of the input string is done.
- * This function is suitable to work with inputs from untrusted sources.
- *
- * This function is not BOM-aware.
- *
- * @param input         the UTF-32 string to convert
- * @param length        the length of the string in 4-byte code units (char32_t)
- * @param utf8_buffer   the pointer to buffer that can hold conversion result
- * @return number of written code units; 0 if input is not a valid UTF-32 string
- */
-simdutf_warn_unused size_t convert_utf32_to_utf8(const char32_t *input,
-                                                 size_t length,
-                                                 char *utf8_buffer) noexcept;
-  #if SIMDUTF_SPAN
-simdutf_really_inline simdutf_warn_unused simdutf_constexpr23 size_t
-convert_utf32_to_utf8(
-    std::span<const char32_t> utf32_input,
-    detail::output_span_of_byte_like auto &&utf8_output) noexcept {
-    #if SIMDUTF_CPLUSPLUS23
-  if consteval {
-    return scalar::utf32_to_utf8::convert(
-        utf32_input.data(), utf32_input.size(), utf8_output.data());
-  } else
-    #endif
-  {
-    return convert_utf32_to_utf8(utf32_input.data(), utf32_input.size(),
-                                 reinterpret_cast<char *>(utf8_output.data()));
-  }
-}
-  #endif // SIMDUTF_SPAN
-
-/**
- * Convert possibly broken UTF-32 string into UTF-8 string and stop on error.
- *
- * During the conversion also validation of the input string is done.
- * This function is suitable to work with inputs from untrusted sources.
- *
- * This function is not BOM-aware.
- *
- * @param input         the UTF-32 string to convert
- * @param length        the length of the string in 4-byte code units (char32_t)
- * @param utf8_buffer   the pointer to buffer that can hold conversion result
- * @return a result pair struct (of type simdutf::result containing the two
- * fields error and count) with an error code and either position of the error
- * (in the input in code units) if any, or the number of char written if
- * successful.
- */
-simdutf_warn_unused result convert_utf32_to_utf8_with_errors(
-    const char32_t *input, size_t length, char *utf8_buffer) noexcept;
-  #if SIMDUTF_SPAN
-simdutf_really_inline simdutf_warn_unused simdutf_constexpr23 result
-convert_utf32_to_utf8_with_errors(
-    std::span<const char32_t> utf32_input,
-    detail::output_span_of_byte_like auto &&utf8_output) noexcept {
-    #if SIMDUTF_CPLUSPLUS23
-  if consteval {
-    return scalar::utf32_to_utf8::convert_with_errors(
-        utf32_input.data(), utf32_input.size(), utf8_output.data());
-  } else
-    #endif
-  {
-    return convert_utf32_to_utf8_with_errors(
-        utf32_input.data(), utf32_input.size(),
-        reinterpret_cast<char *>(utf8_output.data()));
-  }
-}
-  #endif // SIMDUTF_SPAN
-
-/**
- * Convert valid UTF-32 string into UTF-8 string.
- *
- * This function assumes that the input string is valid UTF-32.
- *
- * This function is not BOM-aware.
- *
- * @param input         the UTF-32 string to convert
- * @param length        the length of the string in 4-byte code units (char32_t)
- * @param utf8_buffer   the pointer to a buffer that can hold the conversion
- * result
- * @return number of written code units; 0 if conversion is not possible
- */
-simdutf_warn_unused size_t convert_valid_utf32_to_utf8(
-    const char32_t *input, size_t length, char *utf8_buffer) noexcept;
-  #if SIMDUTF_SPAN
-simdutf_really_inline simdutf_warn_unused simdutf_constexpr23 size_t
-convert_valid_utf32_to_utf8(
-    std::span<const char32_t> valid_utf32_input,
-    detail::output_span_of_byte_like auto &&utf8_output) noexcept {
-    #if SIMDUTF_CPLUSPLUS23
-  if consteval {
-    return scalar::utf32_to_utf8::convert_valid(
-        valid_utf32_input.data(), valid_utf32_input.size(), utf8_output.data());
-  } else
-    #endif
-  {
-    return convert_valid_utf32_to_utf8(
-        valid_utf32_input.data(), valid_utf32_input.size(),
-        reinterpret_cast<char *>(utf8_output.data()));
-  }
-}
-  #endif // SIMDUTF_SPAN
-#endif   // SIMDUTF_FEATURE_UTF8 && SIMDUTF_FEATURE_UTF32
-
-#if SIMDUTF_FEATURE_UTF16 && SIMDUTF_FEATURE_UTF32
-/**
- * Using native endianness, convert possibly broken UTF-32 string into a UTF-16
- * string.
- *
- * During the conversion also validation of the input string is done.
- * This function is suitable to work with inputs from untrusted sources.
- *
- * This function is not BOM-aware.
- *
- * @param input         the UTF-32 string to convert
- * @param length        the length of the string in 4-byte code units (char32_t)
- * @param utf16_buffer   the pointer to buffer that can hold conversion result
- * @return number of written code units; 0 if input is not a valid UTF-32 string
- */
-simdutf_warn_unused size_t convert_utf32_to_utf16(
-    const char32_t *input, size_t length, char16_t *utf16_buffer) noexcept;
-  #if SIMDUTF_SPAN
-simdutf_really_inline simdutf_warn_unused simdutf_constexpr23 size_t
-convert_utf32_to_utf16(std::span<const char32_t> utf32_input,
-                       std::span<char16_t> utf16_output) noexcept {
-    #if SIMDUTF_CPLUSPLUS23
-  if consteval {
-    return scalar::utf32_to_utf16::convert<endianness::NATIVE>(
-        utf32_input.data(), utf32_input.size(), utf16_output.data());
-  } else
-    #endif
-  {
-    return convert_utf32_to_utf16(utf32_input.data(), utf32_input.size(),
-                                  utf16_output.data());
-  }
-}
-  #endif // SIMDUTF_SPAN
-
-/**
- * Convert possibly broken UTF-32 string into UTF-16LE string.
- *
- * During the conversion also validation of the input string is done.
- * This function is suitable to work with inputs from untrusted sources.
- *
- * This function is not BOM-aware.
- *
- * @param input         the UTF-32 string to convert
- * @param length        the length of the string in 4-byte code units (char32_t)
- * @param utf16_buffer   the pointer to buffer that can hold conversion result
- * @return number of written code units; 0 if input is not a valid UTF-32 string
- */
-simdutf_warn_unused size_t convert_utf32_to_utf16le(
-    const char32_t *input, size_t length, char16_t *utf16_buffer) noexcept;
-  #if SIMDUTF_SPAN
-simdutf_really_inline simdutf_warn_unused simdutf_constexpr23 size_t
-convert_utf32_to_utf16le(std::span<const char32_t> utf32_input,
-                         std::span<char16_t> utf16_output) noexcept {
-    #if SIMDUTF_CPLUSPLUS23
-  if consteval {
-    return scalar::utf32_to_utf16::convert<endianness::LITTLE>(
-        utf32_input.data(), utf32_input.size(), utf16_output.data());
-  } else
-    #endif
-  {
-    return convert_utf32_to_utf16le(utf32_input.data(), utf32_input.size(),
-                                    utf16_output.data());
-  }
-}
-  #endif // SIMDUTF_SPAN
-#endif   // SIMDUTF_FEATURE_UTF16 && SIMDUTF_FEATURE_UTF32
-
-#if SIMDUTF_FEATURE_UTF32 && SIMDUTF_FEATURE_LATIN1
-/**
- * Convert possibly broken UTF-32 string into Latin1 string.
- *
- * During the conversion also validation of the input string is done.
- * This function is suitable to work with inputs from untrusted sources.
- *
- * This function is not BOM-aware.
- *
- * @param input         the UTF-32 string to convert
- * @param length        the length of the string in 4-byte code units (char32_t)
- * @param latin1_buffer   the pointer to buffer that can hold conversion result
- * @return number of written code units; 0 if input is not a valid UTF-32 string
- * or if it cannot be represented as Latin1
- */
-simdutf_warn_unused size_t convert_utf32_to_latin1(
-    const char32_t *input, size_t length, char *latin1_buffer) noexcept;
-  #if SIMDUTF_SPAN
-simdutf_really_inline simdutf_warn_unused simdutf_constexpr23 size_t
-convert_utf32_to_latin1(
-    std::span<const char32_t> utf32_input,
-    detail::output_span_of_byte_like auto &&latin1_output) noexcept {
-    #if SIMDUTF_CPLUSPLUS23
-  if consteval {
-    return scalar::utf32_to_latin1::convert(
-        utf32_input.data(), utf32_input.size(), latin1_output.data());
-  } else
-    #endif
-  {
-    return convert_utf32_to_latin1(
-        utf32_input.data(), utf32_input.size(),
-        reinterpret_cast<char *>(latin1_output.data()));
-  }
-}
-  #endif // SIMDUTF_SPAN
-
-/**
- * Convert possibly broken UTF-32 string into Latin1 string and stop on error.
- * If the string cannot be represented as Latin1, an error is returned.
- *
- * During the conversion also validation of the input string is done.
- * This function is suitable to work with inputs from untrusted sources.
- *
- * This function is not BOM-aware.
- *
- * @param input         the UTF-32 string to convert
- * @param length        the length of the string in 4-byte code units (char32_t)
- * @param latin1_buffer   the pointer to buffer that can hold conversion result
- * @return a result pair struct (of type simdutf::result containing the two
- * fields error and count) with an error code and either position of the error
- * (in the input in code units) if any, or the number of char written if
- * successful.
- */
-simdutf_warn_unused result convert_utf32_to_latin1_with_errors(
-    const char32_t *input, size_t length, char *latin1_buffer) noexcept;
-  #if SIMDUTF_SPAN
-simdutf_really_inline simdutf_warn_unused simdutf_constexpr23 result
-convert_utf32_to_latin1_with_errors(
-    std::span<const char32_t> utf32_input,
-    detail::output_span_of_byte_like auto &&latin1_output) noexcept {
-    #if SIMDUTF_CPLUSPLUS23
-  if consteval {
-    return scalar::utf32_to_latin1::convert_with_errors(
-        utf32_input.data(), utf32_input.size(), latin1_output.data());
-  } else
-    #endif
-  {
-    return convert_utf32_to_latin1_with_errors(
-        utf32_input.data(), utf32_input.size(),
-        reinterpret_cast<char *>(latin1_output.data()));
-  }
-}
-  #endif // SIMDUTF_SPAN
-
-/**
- * Convert valid UTF-32 string into Latin1 string.
- *
- * This function assumes that the input string is valid UTF-32 and that it can
- * be represented as Latin1. If you violate this assumption, the result is
- * implementation defined and may include system-dependent behavior such as
- * crashes.
- *
- * This function is for expert users only and not part of our public API. Use
- * convert_utf32_to_latin1 instead. The function may be removed from the library
- * in the future.
- *
- * This function is not BOM-aware.
- *
- * @param input         the UTF-32 string to convert
- * @param length        the length of the string in 4-byte code units (char32_t)
- * @param latin1_buffer   the pointer to a buffer that can hold the conversion
- * result
- * @return number of written code units; 0 if conversion is not possible
- */
-simdutf_warn_unused size_t convert_valid_utf32_to_latin1(
-    const char32_t *input, size_t length, char *latin1_buffer) noexcept;
-  #if SIMDUTF_SPAN
-simdutf_really_inline simdutf_constexpr23 simdutf_warn_unused size_t
-convert_valid_utf32_to_latin1(
-    std::span<const char32_t> valid_utf32_input,
-    detail::output_span_of_byte_like auto &&latin1_output) noexcept {
-    #if SIMDUTF_CPLUSPLUS23
-  if consteval {
-    return scalar::utf32_to_latin1::convert_valid(
-        detail::constexpr_cast_ptr<uint32_t>(valid_utf32_input.data()),
-        valid_utf32_input.size(),
-        detail::constexpr_cast_writeptr<char>(latin1_output.data()));
-  }
-    #endif
-  {
-    return convert_valid_utf32_to_latin1(
-        valid_utf32_input.data(), valid_utf32_input.size(),
-        reinterpret_cast<char *>(latin1_output.data()));
-  }
-}
-  #endif // SIMDUTF_SPAN
-
-/**
- * Compute the number of bytes that this UTF-32 string would require in Latin1
- * format.
- *
- * This function does not validate the input. It is acceptable to pass invalid
- * UTF-32 strings but in such cases the result is implementation defined.
- *
- * This function is not BOM-aware.
- *
- * @param length        the length of the string in 4-byte code units (char32_t)
- * @return the number of bytes required to encode the UTF-32 string as Latin1
- */
-simdutf_warn_unused simdutf_really_inline simdutf_constexpr23 size_t
-latin1_length_from_utf32(size_t length) noexcept {
-  return length;
-}
-
-/**
- * Compute the number of bytes that this Latin1 string would require in UTF-32
- * format.
- *
- * @param length        the length of the string in Latin1 code units (char)
- * @return the length of the string in 4-byte code units (char32_t) required to
- * encode the Latin1 string as UTF-32
- */
-simdutf_warn_unused simdutf_really_inline simdutf_constexpr23 size_t
-utf32_length_from_latin1(size_t length) noexcept {
-  return length;
-}
-#endif // SIMDUTF_FEATURE_UTF32 && SIMDUTF_FEATURE_LATIN1
-
-#if SIMDUTF_FEATURE_UTF16 && SIMDUTF_FEATURE_UTF32
-/**
- * Convert possibly broken UTF-32 string into UTF-16BE string.
- *
- * During the conversion also validation of the input string is done.
- * This function is suitable to work with inputs from untrusted sources.
- *
- * This function is not BOM-aware.
- *
- * @param input         the UTF-32 string to convert
- * @param length        the length of the string in 4-byte code units (char32_t)
- * @param utf16_buffer   the pointer to buffer that can hold conversion result
- * @return number of written code units; 0 if input is not a valid UTF-32 string
- */
-simdutf_warn_unused size_t convert_utf32_to_utf16be(
-    const char32_t *input, size_t length, char16_t *utf16_buffer) noexcept;
-  #if SIMDUTF_SPAN
-simdutf_really_inline simdutf_warn_unused simdutf_constexpr23 size_t
-convert_utf32_to_utf16be(std::span<const char32_t> utf32_input,
-                         std::span<char16_t> utf16_output) noexcept {
-    #if SIMDUTF_CPLUSPLUS23
-  if consteval {
-    return scalar::utf32_to_utf16::convert<endianness::BIG>(
-        utf32_input.data(), utf32_input.size(), utf16_output.data());
-  } else
-    #endif
-  {
-    return convert_utf32_to_utf16be(utf32_input.data(), utf32_input.size(),
-                                    utf16_output.data());
-  }
-}
-  #endif // SIMDUTF_SPAN
-
-/**
- * Using native endianness, convert possibly broken UTF-32 string into UTF-16
- * string and stop on error.
- *
- * During the conversion also validation of the input string is done.
- * This function is suitable to work with inputs from untrusted sources.
- *
- * This function is not BOM-aware.
- *
- * @param input         the UTF-32 string to convert
- * @param length        the length of the string in 4-byte code units (char32_t)
- * @param utf16_buffer   the pointer to buffer that can hold conversion result
- * @return a result pair struct (of type simdutf::result containing the two
- * fields error and count) with an error code and either position of the error
- * (in the input in code units) if any, or the number of char16_t written if
- * successful.
- */
-simdutf_warn_unused result convert_utf32_to_utf16_with_errors(
-    const char32_t *input, size_t length, char16_t *utf16_buffer) noexcept;
-  #if SIMDUTF_SPAN
-simdutf_really_inline simdutf_warn_unused simdutf_constexpr23 result
-convert_utf32_to_utf16_with_errors(std::span<const char32_t> utf32_input,
-                                   std::span<char16_t> utf16_output) noexcept {
-    #if SIMDUTF_CPLUSPLUS23
-  if consteval {
-    return scalar::utf32_to_utf16::convert_with_errors<endianness::NATIVE>(
-        utf32_input.data(), utf32_input.size(), utf16_output.data());
-  } else
-    #endif
-  {
-    return convert_utf32_to_utf16_with_errors(
-        utf32_input.data(), utf32_input.size(), utf16_output.data());
-  }
-}
-  #endif // SIMDUTF_SPAN
-
-/**
- * Convert possibly broken UTF-32 string into UTF-16LE string and stop on error.
- *
- * During the conversion also validation of the input string is done.
- * This function is suitable to work with inputs from untrusted sources.
- *
- * This function is not BOM-aware.
- *
- * @param input         the UTF-32 string to convert
- * @param length        the length of the string in 4-byte code units (char32_t)
- * @param utf16_buffer   the pointer to buffer that can hold conversion result
- * @return a result pair struct (of type simdutf::result containing the two
- * fields error and count) with an error code and either position of the error
- * (in the input in code units) if any, or the number of char16_t written if
- * successful.
- */
-simdutf_warn_unused result convert_utf32_to_utf16le_with_errors(
-    const char32_t *input, size_t length, char16_t *utf16_buffer) noexcept;
-  #if SIMDUTF_SPAN
-simdutf_really_inline simdutf_warn_unused simdutf_constexpr23 result
-convert_utf32_to_utf16le_with_errors(
-    std::span<const char32_t> utf32_input,
-    std::span<char16_t> utf16_output) noexcept {
-    #if SIMDUTF_CPLUSPLUS23
-  if consteval {
-    return scalar::utf32_to_utf16::convert_with_errors<endianness::LITTLE>(
-        utf32_input.data(), utf32_input.size(), utf16_output.data());
-  } else
-    #endif
-  {
-    return convert_utf32_to_utf16le_with_errors(
-        utf32_input.data(), utf32_input.size(), utf16_output.data());
-  }
-}
-  #endif // SIMDUTF_SPAN
-
-/**
- * Convert possibly broken UTF-32 string into UTF-16BE string and stop on error.
- *
- * During the conversion also validation of the input string is done.
- * This function is suitable to work with inputs from untrusted sources.
- *
- * This function is not BOM-aware.
- *
- * @param input         the UTF-32 string to convert
- * @param length        the length of the string in 4-byte code units (char32_t)
- * @param utf16_buffer   the pointer to buffer that can hold conversion result
- * @return a result pair struct (of type simdutf::result containing the two
- * fields error and count) with an error code and either position of the error
- * (in the input in code units) if any, or the number of char16_t written if
- * successful.
- */
-simdutf_warn_unused result convert_utf32_to_utf16be_with_errors(
-    const char32_t *input, size_t length, char16_t *utf16_buffer) noexcept;
-  #if SIMDUTF_SPAN
-simdutf_really_inline simdutf_warn_unused simdutf_constexpr23 result
-convert_utf32_to_utf16be_with_errors(
-    std::span<const char32_t> utf32_input,
-    std::span<char16_t> utf16_output) noexcept {
-    #if SIMDUTF_CPLUSPLUS23
-  if consteval {
-    return scalar::utf32_to_utf16::convert_with_errors<endianness::BIG>(
-        utf32_input.data(), utf32_input.size(), utf16_output.data());
-  } else
-    #endif
-  {
-    return convert_utf32_to_utf16be_with_errors(
-        utf32_input.data(), utf32_input.size(), utf16_output.data());
-  }
-}
-  #endif // SIMDUTF_SPAN
-
-/**
- * Using native endianness, convert valid UTF-32 string into a UTF-16 string.
- *
- * This function assumes that the input string is valid UTF-32.
- *
- * This function is not BOM-aware.
- *
- * @param input         the UTF-32 string to convert
- * @param length        the length of the string in 4-byte code units (char32_t)
- * @param utf16_buffer   the pointer to a buffer that can hold the conversion
- * result
- * @return number of written code units; 0 if conversion is not possible
- */
-simdutf_warn_unused size_t convert_valid_utf32_to_utf16(
-    const char32_t *input, size_t length, char16_t *utf16_buffer) noexcept;
-  #if SIMDUTF_SPAN
-simdutf_really_inline simdutf_warn_unused simdutf_constexpr23 size_t
-convert_valid_utf32_to_utf16(std::span<const char32_t> valid_utf32_input,
-                             std::span<char16_t> utf16_output) noexcept {
-
-    #if SIMDUTF_CPLUSPLUS23
-  if consteval {
-    return scalar::utf32_to_utf16::convert_valid<endianness::NATIVE>(
-        valid_utf32_input.data(), valid_utf32_input.size(),
-        utf16_output.data());
-  } else
-    #endif
-  {
-    return convert_valid_utf32_to_utf16(valid_utf32_input.data(),
-                                        valid_utf32_input.size(),
-                                        utf16_output.data());
-  }
-}
-  #endif // SIMDUTF_SPAN
-
-/**
- * Convert valid UTF-32 string into UTF-16LE string.
- *
- * This function assumes that the input string is valid UTF-32.
- *
- * This function is not BOM-aware.
- *
- * @param input         the UTF-32 string to convert
- * @param length        the length of the string in 4-byte code units (char32_t)
- * @param utf16_buffer   the pointer to a buffer that can hold the conversion
- * result
- * @return number of written code units; 0 if conversion is not possible
- */
-simdutf_warn_unused size_t convert_valid_utf32_to_utf16le(
-    const char32_t *input, size_t length, char16_t *utf16_buffer) noexcept;
-  #if SIMDUTF_SPAN
-simdutf_really_inline simdutf_warn_unused simdutf_constexpr23 size_t
-convert_valid_utf32_to_utf16le(std::span<const char32_t> valid_utf32_input,
-                               std::span<char16_t> utf16_output) noexcept {
-    #if SIMDUTF_CPLUSPLUS23
-  if consteval {
-    return scalar::utf32_to_utf16::convert_valid<endianness::LITTLE>(
-        valid_utf32_input.data(), valid_utf32_input.size(),
-        utf16_output.data());
-  } else
-    #endif
-  {
-    return convert_valid_utf32_to_utf16le(valid_utf32_input.data(),
-                                          valid_utf32_input.size(),
-                                          utf16_output.data());
-  }
-}
-  #endif // SIMDUTF_SPAN
-
-/**
- * Convert valid UTF-32 string into UTF-16BE string.
- *
- * This function assumes that the input string is valid UTF-32.
- *
- * This function is not BOM-aware.
- *
- * @param input         the UTF-32 string to convert
- * @param length        the length of the string in 4-byte code units (char32_t)
- * @param utf16_buffer   the pointer to a buffer that can hold the conversion
- * result
- * @return number of written code units; 0 if conversion is not possible
- */
-simdutf_warn_unused size_t convert_valid_utf32_to_utf16be(
-    const char32_t *input, size_t length, char16_t *utf16_buffer) noexcept;
-  #if SIMDUTF_SPAN
-simdutf_really_inline simdutf_warn_unused simdutf_constexpr23 size_t
-convert_valid_utf32_to_utf16be(std::span<const char32_t> valid_utf32_input,
-                               std::span<char16_t> utf16_output) noexcept {
-    #if SIMDUTF_CPLUSPLUS23
-  if consteval {
-    return scalar::utf32_to_utf16::convert_valid<endianness::BIG>(
-        valid_utf32_input.data(), valid_utf32_input.size(),
-        utf16_output.data());
-  } else
-    #endif
-  {
-    return convert_valid_utf32_to_utf16be(valid_utf32_input.data(),
-                                          valid_utf32_input.size(),
-                                          utf16_output.data());
-  }
-}
-  #endif // SIMDUTF_SPAN
-#endif   // SIMDUTF_FEATURE_UTF16 && SIMDUTF_FEATURE_UTF32
-
-#if SIMDUTF_FEATURE_UTF16
-/**
- * Change the endianness of the input. Can be used to go from UTF-16LE to
- * UTF-16BE or from UTF-16BE to UTF-16LE.
- *
- * This function does not validate the input.
- *
- * This function is not BOM-aware.
- *
- * @param input         the UTF-16 string to process
- * @param length        the length of the string in 2-byte code units (char16_t)
- * @param output        the pointer to a buffer that can hold the conversion
- * result
- */
-void change_endianness_utf16(const char16_t *input, size_t length,
-                             char16_t *output) noexcept;
-  #if SIMDUTF_SPAN
-simdutf_really_inline simdutf_constexpr23 void
-change_endianness_utf16(std::span<const char16_t> utf16_input,
-                        std::span<char16_t> utf16_output) noexcept {
-    #if SIMDUTF_CPLUSPLUS23
-  if consteval {
-    return scalar::utf16::change_endianness_utf16(
-        utf16_input.data(), utf16_input.size(), utf16_output.data());
-  } else
-    #endif
-  {
-    return change_endianness_utf16(utf16_input.data(), utf16_input.size(),
-                                   utf16_output.data());
-  }
-}
-  #endif // SIMDUTF_SPAN
-#endif   // SIMDUTF_FEATURE_UTF16
-
-#if SIMDUTF_FEATURE_UTF8 && SIMDUTF_FEATURE_UTF32
-/**
- * Compute the number of bytes that this UTF-32 string would require in UTF-8
- * format.
- *
- * This function does not validate the input. It is acceptable to pass invalid
- * UTF-32 strings but in such cases the result is implementation defined.
- *
- * @param input         the UTF-32 string to convert
- * @param length        the length of the string in 4-byte code units (char32_t)
- * @return the number of bytes required to encode the UTF-32 string as UTF-8
- */
-simdutf_warn_unused size_t utf8_length_from_utf32(const char32_t *input,
-                                                  size_t length) noexcept;
-  #if SIMDUTF_SPAN
-simdutf_really_inline simdutf_warn_unused simdutf_constexpr23 size_t
-utf8_length_from_utf32(std::span<const char32_t> valid_utf32_input) noexcept {
-    #if SIMDUTF_CPLUSPLUS23
-  if consteval {
-    return scalar::utf32::utf8_length_from_utf32(valid_utf32_input.data(),
-                                                 valid_utf32_input.size());
-  } else
-    #endif
-  {
-    return utf8_length_from_utf32(valid_utf32_input.data(),
-                                  valid_utf32_input.size());
-  }
-}
-  #endif // SIMDUTF_SPAN
-#endif   // SIMDUTF_FEATURE_UTF8 && SIMDUTF_FEATURE_UTF32
-
-#if SIMDUTF_FEATURE_UTF16 && SIMDUTF_FEATURE_UTF32
-/**
- * Compute the number of two-byte code units that this UTF-32 string would
- * require in UTF-16 format.
- *
- * This function does not validate the input. It is acceptable to pass invalid
- * UTF-32 strings but in such cases the result is implementation defined.
- *
- * @param input         the UTF-32 string to convert
- * @param length        the length of the string in 4-byte code units (char32_t)
- * @return the number of bytes required to encode the UTF-32 string as UTF-16
- */
-simdutf_warn_unused size_t utf16_length_from_utf32(const char32_t *input,
-                                                   size_t length) noexcept;
-  #if SIMDUTF_SPAN
-simdutf_really_inline simdutf_warn_unused simdutf_constexpr23 size_t
-utf16_length_from_utf32(std::span<const char32_t> valid_utf32_input) noexcept {
-    #if SIMDUTF_CPLUSPLUS23
-  if consteval {
-    return scalar::utf32::utf16_length_from_utf32(valid_utf32_input.data(),
-                                                  valid_utf32_input.size());
-  } else
-    #endif
-  {
-    return utf16_length_from_utf32(valid_utf32_input.data(),
-                                   valid_utf32_input.size());
-  }
-}
-  #endif // SIMDUTF_SPAN
-
-/**
- * Using native endianness; Compute the number of bytes that this UTF-16
- * string would require in UTF-32 format.
- *
- * This function is equivalent to count_utf16.
- *
- * This function does not validate the input. It is acceptable to pass invalid
- * UTF-16 strings but in such cases the result is implementation defined.
- *
- * This function is not BOM-aware.
- *
- * @param input         the UTF-16 string to convert
- * @param length        the length of the string in 2-byte code units (char16_t)
- * @return the number of bytes required to encode the UTF-16LE string as UTF-32
- */
-simdutf_warn_unused size_t utf32_length_from_utf16(const char16_t *input,
-                                                   size_t length) noexcept;
-  #if SIMDUTF_SPAN
-simdutf_really_inline simdutf_warn_unused simdutf_constexpr23 size_t
-utf32_length_from_utf16(std::span<const char16_t> valid_utf16_input) noexcept {
-    #if SIMDUTF_CPLUSPLUS23
-  if consteval {
-    return scalar::utf16::utf32_length_from_utf16<endianness::NATIVE>(
-        valid_utf16_input.data(), valid_utf16_input.size());
-  } else
-    #endif
-  {
-    return utf32_length_from_utf16(valid_utf16_input.data(),
-                                   valid_utf16_input.size());
-  }
-}
-  #endif // SIMDUTF_SPAN
-
-/**
- * Compute the number of bytes that this UTF-16LE string would require in UTF-32
- * format.
- *
- * This function is equivalent to count_utf16le.
- *
- * This function does not validate the input. It is acceptable to pass invalid
- * UTF-16 strings but in such cases the result is implementation defined.
- *
- * This function is not BOM-aware.
- *
- * @param input         the UTF-16LE string to convert
- * @param length        the length of the string in 2-byte code units (char16_t)
- * @return the number of bytes required to encode the UTF-16LE string as UTF-32
- */
-simdutf_warn_unused size_t utf32_length_from_utf16le(const char16_t *input,
-                                                     size_t length) noexcept;
-  #if SIMDUTF_SPAN
-simdutf_really_inline simdutf_warn_unused simdutf_constexpr23 size_t
-utf32_length_from_utf16le(
-    std::span<const char16_t> valid_utf16_input) noexcept {
-    #if SIMDUTF_CPLUSPLUS23
-  if consteval {
-    return scalar::utf16::utf32_length_from_utf16<endianness::LITTLE>(
-        valid_utf16_input.data(), valid_utf16_input.size());
-  } else
-    #endif
-  {
-    return utf32_length_from_utf16le(valid_utf16_input.data(),
-                                     valid_utf16_input.size());
-  }
-}
-  #endif // SIMDUTF_SPAN
-
-/**
- * Compute the number of bytes that this UTF-16BE string would require in UTF-32
- * format.
- *
- * This function is equivalent to count_utf16be.
- *
- * This function does not validate the input. It is acceptable to pass invalid
- * UTF-16 strings but in such cases the result is implementation defined.
- *
- * This function is not BOM-aware.
- *
- * @param input         the UTF-16BE string to convert
- * @param length        the length of the string in 2-byte code units (char16_t)
- * @return the number of bytes required to encode the UTF-16BE string as UTF-32
- */
-simdutf_warn_unused size_t utf32_length_from_utf16be(const char16_t *input,
-                                                     size_t length) noexcept;
-  #if SIMDUTF_SPAN
-simdutf_really_inline simdutf_warn_unused simdutf_constexpr23 size_t
-utf32_length_from_utf16be(
-    std::span<const char16_t> valid_utf16_input) noexcept {
-    #if SIMDUTF_CPLUSPLUS23
-  if consteval {
-    return scalar::utf16::utf32_length_from_utf16<endianness::BIG>(
-        valid_utf16_input.data(), valid_utf16_input.size());
-  } else
-    #endif
-  {
-    return utf32_length_from_utf16be(valid_utf16_input.data(),
-                                     valid_utf16_input.size());
-  }
-}
-  #endif // SIMDUTF_SPAN
-#endif   // SIMDUTF_FEATURE_UTF16 && SIMDUTF_FEATURE_UTF32
-
-#if SIMDUTF_FEATURE_UTF16
-/**
- * Count the number of code points (characters) in the string assuming that
- * it is valid.
- *
- * This function assumes that the input string is valid UTF-16 (native
- * endianness). It is acceptable to pass invalid UTF-16 strings but in such
- * cases the result is implementation defined.
- *
- * This function is not BOM-aware.
- *
- * @param input         the UTF-16 string to process
- * @param length        the length of the string in 2-byte code units (char16_t)
- * @return number of code points
- */
-simdutf_warn_unused size_t count_utf16(const char16_t *input,
-                                       size_t length) noexcept;
-  #if SIMDUTF_SPAN
-simdutf_really_inline simdutf_warn_unused simdutf_constexpr23 size_t
-count_utf16(std::span<const char16_t> valid_utf16_input) noexcept {
-    #if SIMDUTF_CPLUSPLUS23
-  if consteval {
-    return scalar::utf16::count_code_points<endianness::NATIVE>(
-        valid_utf16_input.data(), valid_utf16_input.size());
-  } else
-    #endif
-  {
-    return count_utf16(valid_utf16_input.data(), valid_utf16_input.size());
-  }
-}
-  #endif // SIMDUTF_SPAN
-
-/**
- * Count the number of code points (characters) in the string assuming that
- * it is valid.
- *
- * This function assumes that the input string is valid UTF-16LE.
- * It is acceptable to pass invalid UTF-16 strings but in such cases
- * the result is implementation defined.
- *
- * This function is not BOM-aware.
- *
- * @param input         the UTF-16LE string to process
- * @param length        the length of the string in 2-byte code units (char16_t)
- * @return number of code points
- */
-simdutf_warn_unused size_t count_utf16le(const char16_t *input,
-                                         size_t length) noexcept;
-  #if SIMDUTF_SPAN
-simdutf_really_inline simdutf_warn_unused simdutf_constexpr23 size_t
-count_utf16le(std::span<const char16_t> valid_utf16_input) noexcept {
-    #if SIMDUTF_CPLUSPLUS23
-  if consteval {
-    return scalar::utf16::count_code_points<endianness::LITTLE>(
-        valid_utf16_input.data(), valid_utf16_input.size());
-  } else
-    #endif
-  {
-    return count_utf16le(valid_utf16_input.data(), valid_utf16_input.size());
-  }
-}
-  #endif // SIMDUTF_SPAN
-
-/**
- * Count the number of code points (characters) in the string assuming that
- * it is valid.
- *
- * This function assumes that the input string is valid UTF-16BE.
- * It is acceptable to pass invalid UTF-16 strings but in such cases
- * the result is implementation defined.
- *
- * This function is not BOM-aware.
- *
- * @param input         the UTF-16BE string to process
- * @param length        the length of the string in 2-byte code units (char16_t)
- * @return number of code points
- */
-simdutf_warn_unused size_t count_utf16be(const char16_t *input,
-                                         size_t length) noexcept;
-  #if SIMDUTF_SPAN
-simdutf_really_inline simdutf_warn_unused simdutf_constexpr23 size_t
-count_utf16be(std::span<const char16_t> valid_utf16_input) noexcept {
-    #if SIMDUTF_CPLUSPLUS23
-  if consteval {
-    return scalar::utf16::count_code_points<endianness::BIG>(
-        valid_utf16_input.data(), valid_utf16_input.size());
-  } else
-    #endif
-  {
-    return count_utf16be(valid_utf16_input.data(), valid_utf16_input.size());
-  }
-}
-  #endif // SIMDUTF_SPAN
-#endif   // SIMDUTF_FEATURE_UTF16
-
-#if SIMDUTF_FEATURE_UTF8
 /**
  * Count the number of code points (characters) in the string assuming that
  * it is valid.
@@ -8641,2665 +6150,6 @@ trim_partial_utf8(
   }
 }
   #endif // SIMDUTF_SPAN
-#endif   // SIMDUTF_FEATURE_UTF8
-
-#if SIMDUTF_FEATURE_UTF16
-/**
- * Given a valid UTF-16BE string having a possibly truncated last character,
- * this function checks the end of string. If the last character is truncated
- * (or partial), then it returns a shorter length (shorter by 1 unit) so that
- * the short UTF-16BE strings only contain complete characters. If there is no
- * truncated character, the original length is returned.
- *
- * This function assumes that the input string is valid UTF-16BE, but possibly
- * truncated.
- *
- * @param input         the UTF-16BE string to process
- * @param length        the length of the string in bytes
- * @return the length of the string in bytes, possibly shorter by 1 unit
- */
-simdutf_warn_unused size_t trim_partial_utf16be(const char16_t *input,
-                                                size_t length);
-  #if SIMDUTF_SPAN
-simdutf_really_inline simdutf_warn_unused simdutf_constexpr23 size_t
-trim_partial_utf16be(std::span<const char16_t> valid_utf16_input) noexcept {
-    #if SIMDUTF_CPLUSPLUS23
-  if consteval {
-    return scalar::utf16::trim_partial_utf16<endianness::BIG>(
-        valid_utf16_input.data(), valid_utf16_input.size());
-  } else
-    #endif
-  {
-    return trim_partial_utf16be(valid_utf16_input.data(),
-                                valid_utf16_input.size());
-  }
-}
-  #endif // SIMDUTF_SPAN
-
-/**
- * Given a valid UTF-16LE string having a possibly truncated last character,
- * this function checks the end of string. If the last character is truncated
- * (or partial), then it returns a shorter length (shorter by 1 unit) so that
- * the short UTF-16LE strings only contain complete characters. If there is no
- * truncated character, the original length is returned.
- *
- * This function assumes that the input string is valid UTF-16LE, but possibly
- * truncated.
- *
- * @param input         the UTF-16LE string to process
- * @param length        the length of the string in bytes
- * @return the length of the string in unit, possibly shorter by 1 unit
- */
-simdutf_warn_unused size_t trim_partial_utf16le(const char16_t *input,
-                                                size_t length);
-  #if SIMDUTF_SPAN
-simdutf_really_inline simdutf_warn_unused simdutf_constexpr23 size_t
-trim_partial_utf16le(std::span<const char16_t> valid_utf16_input) noexcept {
-    #if SIMDUTF_CPLUSPLUS23
-  if consteval {
-    return scalar::utf16::trim_partial_utf16<endianness::LITTLE>(
-        valid_utf16_input.data(), valid_utf16_input.size());
-  } else
-    #endif
-  {
-    return trim_partial_utf16le(valid_utf16_input.data(),
-                                valid_utf16_input.size());
-  }
-}
-  #endif // SIMDUTF_SPAN
-
-/**
- * Given a valid UTF-16 string having a possibly truncated last character,
- * this function checks the end of string. If the last character is truncated
- * (or partial), then it returns a shorter length (shorter by 1 unit) so that
- * the short UTF-16 strings only contain complete characters. If there is no
- * truncated character, the original length is returned.
- *
- * This function assumes that the input string is valid UTF-16, but possibly
- * truncated. We use the native endianness.
- *
- * @param input         the UTF-16 string to process
- * @param length        the length of the string in bytes
- * @return the length of the string in unit, possibly shorter by 1 unit
- */
-simdutf_warn_unused size_t trim_partial_utf16(const char16_t *input,
-                                              size_t length);
-  #if SIMDUTF_SPAN
-simdutf_really_inline simdutf_warn_unused simdutf_constexpr23 size_t
-trim_partial_utf16(std::span<const char16_t> valid_utf16_input) noexcept {
-    #if SIMDUTF_CPLUSPLUS23
-  if consteval {
-    return scalar::utf16::trim_partial_utf16<endianness::NATIVE>(
-        valid_utf16_input.data(), valid_utf16_input.size());
-  } else
-    #endif
-  {
-    return trim_partial_utf16(valid_utf16_input.data(),
-                              valid_utf16_input.size());
-  }
-}
-  #endif // SIMDUTF_SPAN
-#endif   // SIMDUTF_FEATURE_UTF16
-
-#if SIMDUTF_FEATURE_BASE64 || SIMDUTF_FEATURE_UTF16 ||                         \
-    SIMDUTF_FEATURE_DETECT_ENCODING
-  #ifndef SIMDUTF_NEED_TRAILING_ZEROES
-    #define SIMDUTF_NEED_TRAILING_ZEROES 1
-  #endif
-#endif // SIMDUTF_FEATURE_BASE64 || SIMDUTF_FEATURE_UTF16 ||
-       // SIMDUTF_FEATURE_DETECT_ENCODING
-
-#if SIMDUTF_FEATURE_BASE64
-// base64_options are used to specify the base64 encoding options.
-// ASCII spaces are ' ', '\t', '\n', '\r', '\f'
-// garbage characters are characters that are not part of the base64 alphabet
-// nor ASCII spaces.
-constexpr uint64_t base64_reverse_padding =
-    2; /* modifier for base64_default and base64_url */
-enum base64_options : uint64_t {
-  base64_default = 0, /* standard base64 format (with padding) */
-  base64_url = 1,     /* base64url format (no padding) */
-  base64_default_no_padding =
-      base64_default |
-      base64_reverse_padding, /* standard base64 format without padding */
-  base64_url_with_padding =
-      base64_url | base64_reverse_padding, /* base64url with padding */
-  base64_default_accept_garbage =
-      4, /* standard base64 format accepting garbage characters, the input stops
-            with the first '=' if any */
-  base64_url_accept_garbage =
-      5, /* base64url format accepting garbage characters, the input stops with
-            the first '=' if any */
-  base64_default_or_url =
-      8, /* standard/base64url hybrid format (only meaningful for decoding!) */
-  base64_default_or_url_accept_garbage =
-      12, /* standard/base64url hybrid format accepting garbage characters
-             (only meaningful for decoding!), the input stops with the first '='
-             if any */
-};
-
-// last_chunk_handling_options are used to specify the handling of the last
-// chunk in base64 decoding.
-// https://tc39.es/proposal-arraybuffer-base64/spec/#sec-frombase64
-enum last_chunk_handling_options : uint64_t {
-  loose = 0,  /* standard base64 format, decode partial final chunk */
-  strict = 1, /* error when the last chunk is partial, 2 or 3 chars, and
-                 unpadded, or non-zero bit padding */
-  stop_before_partial =
-      2, /* if the last chunk is partial, ignore it (no error) */
-  only_full_chunks =
-      3 /* only decode full blocks (4 base64 characters, no padding) */
-};
-
-inline simdutf_constexpr23 bool
-is_partial(last_chunk_handling_options options) {
-  return (options == stop_before_partial) || (options == only_full_chunks);
-}
-
-namespace detail {
-simdutf_warn_unused const char *find(const char *start, const char *end,
-                                     char character) noexcept;
-simdutf_warn_unused const char16_t *
-find(const char16_t *start, const char16_t *end, char16_t character) noexcept;
-} // namespace detail
-
-/**
- * Find the first occurrence of a character in a string. If the character is
- * not found, return a pointer to the end of the string.
- * @param start        the start of the string
- * @param end          the end of the string
- * @param character    the character to find
- * @return a pointer to the first occurrence of the character in the string,
- * or a pointer to the end of the string if the character is not found.
- *
- */
-simdutf_warn_unused simdutf_really_inline simdutf_constexpr23 const char *
-find(const char *start, const char *end, char character) noexcept {
-  #if SIMDUTF_CPLUSPLUS23
-  if consteval {
-    for (; start != end; ++start)
-      if (*start == character)
-        return start;
-    return end;
-  } else
-  #endif
-  {
-    return detail::find(start, end, character);
-  }
-}
-simdutf_warn_unused simdutf_really_inline simdutf_constexpr23 const char16_t *
-find(const char16_t *start, const char16_t *end, char16_t character) noexcept {
-    // implementation note: this is repeated instead of a template, to ensure
-    // the api is still a function and compiles without concepts
-  #if SIMDUTF_CPLUSPLUS23
-  if consteval {
-    for (; start != end; ++start)
-      if (*start == character)
-        return start;
-    return end;
-  } else
-  #endif
-  {
-    return detail::find(start, end, character);
-  }
-}
-}
-  // We include base64_tables once.
-/* begin file include/simdutf/base64_tables.h */
-#ifndef SIMDUTF_BASE64_TABLES_H
-#define SIMDUTF_BASE64_TABLES_H
-#include <cstdint>
-
-namespace simdutf {
-namespace {
-namespace tables {
-namespace base64 {
-namespace base64_default {
-
-constexpr char e0[256] = {
-    'A', 'A', 'A', 'A', 'B', 'B', 'B', 'B', 'C', 'C', 'C', 'C', 'D', 'D', 'D',
-    'D', 'E', 'E', 'E', 'E', 'F', 'F', 'F', 'F', 'G', 'G', 'G', 'G', 'H', 'H',
-    'H', 'H', 'I', 'I', 'I', 'I', 'J', 'J', 'J', 'J', 'K', 'K', 'K', 'K', 'L',
-    'L', 'L', 'L', 'M', 'M', 'M', 'M', 'N', 'N', 'N', 'N', 'O', 'O', 'O', 'O',
-    'P', 'P', 'P', 'P', 'Q', 'Q', 'Q', 'Q', 'R', 'R', 'R', 'R', 'S', 'S', 'S',
-    'S', 'T', 'T', 'T', 'T', 'U', 'U', 'U', 'U', 'V', 'V', 'V', 'V', 'W', 'W',
-    'W', 'W', 'X', 'X', 'X', 'X', 'Y', 'Y', 'Y', 'Y', 'Z', 'Z', 'Z', 'Z', 'a',
-    'a', 'a', 'a', 'b', 'b', 'b', 'b', 'c', 'c', 'c', 'c', 'd', 'd', 'd', 'd',
-    'e', 'e', 'e', 'e', 'f', 'f', 'f', 'f', 'g', 'g', 'g', 'g', 'h', 'h', 'h',
-    'h', 'i', 'i', 'i', 'i', 'j', 'j', 'j', 'j', 'k', 'k', 'k', 'k', 'l', 'l',
-    'l', 'l', 'm', 'm', 'm', 'm', 'n', 'n', 'n', 'n', 'o', 'o', 'o', 'o', 'p',
-    'p', 'p', 'p', 'q', 'q', 'q', 'q', 'r', 'r', 'r', 'r', 's', 's', 's', 's',
-    't', 't', 't', 't', 'u', 'u', 'u', 'u', 'v', 'v', 'v', 'v', 'w', 'w', 'w',
-    'w', 'x', 'x', 'x', 'x', 'y', 'y', 'y', 'y', 'z', 'z', 'z', 'z', '0', '0',
-    '0', '0', '1', '1', '1', '1', '2', '2', '2', '2', '3', '3', '3', '3', '4',
-    '4', '4', '4', '5', '5', '5', '5', '6', '6', '6', '6', '7', '7', '7', '7',
-    '8', '8', '8', '8', '9', '9', '9', '9', '+', '+', '+', '+', '/', '/', '/',
-    '/'};
-
-constexpr char e1[256] = {
-    'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M', 'N', 'O',
-    'P', 'Q', 'R', 'S', 'T', 'U', 'V', 'W', 'X', 'Y', 'Z', 'a', 'b', 'c', 'd',
-    'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l', 'm', 'n', 'o', 'p', 'q', 'r', 's',
-    't', 'u', 'v', 'w', 'x', 'y', 'z', '0', '1', '2', '3', '4', '5', '6', '7',
-    '8', '9', '+', '/', 'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K',
-    'L', 'M', 'N', 'O', 'P', 'Q', 'R', 'S', 'T', 'U', 'V', 'W', 'X', 'Y', 'Z',
-    'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l', 'm', 'n', 'o',
-    'p', 'q', 'r', 's', 't', 'u', 'v', 'w', 'x', 'y', 'z', '0', '1', '2', '3',
-    '4', '5', '6', '7', '8', '9', '+', '/', 'A', 'B', 'C', 'D', 'E', 'F', 'G',
-    'H', 'I', 'J', 'K', 'L', 'M', 'N', 'O', 'P', 'Q', 'R', 'S', 'T', 'U', 'V',
-    'W', 'X', 'Y', 'Z', 'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k',
-    'l', 'm', 'n', 'o', 'p', 'q', 'r', 's', 't', 'u', 'v', 'w', 'x', 'y', 'z',
-    '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '+', '/', 'A', 'B', 'C',
-    'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M', 'N', 'O', 'P', 'Q', 'R',
-    'S', 'T', 'U', 'V', 'W', 'X', 'Y', 'Z', 'a', 'b', 'c', 'd', 'e', 'f', 'g',
-    'h', 'i', 'j', 'k', 'l', 'm', 'n', 'o', 'p', 'q', 'r', 's', 't', 'u', 'v',
-    'w', 'x', 'y', 'z', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '+',
-    '/'};
-
-constexpr char e2[256] = {
-    'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M', 'N', 'O',
-    'P', 'Q', 'R', 'S', 'T', 'U', 'V', 'W', 'X', 'Y', 'Z', 'a', 'b', 'c', 'd',
-    'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l', 'm', 'n', 'o', 'p', 'q', 'r', 's',
-    't', 'u', 'v', 'w', 'x', 'y', 'z', '0', '1', '2', '3', '4', '5', '6', '7',
-    '8', '9', '+', '/', 'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K',
-    'L', 'M', 'N', 'O', 'P', 'Q', 'R', 'S', 'T', 'U', 'V', 'W', 'X', 'Y', 'Z',
-    'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l', 'm', 'n', 'o',
-    'p', 'q', 'r', 's', 't', 'u', 'v', 'w', 'x', 'y', 'z', '0', '1', '2', '3',
-    '4', '5', '6', '7', '8', '9', '+', '/', 'A', 'B', 'C', 'D', 'E', 'F', 'G',
-    'H', 'I', 'J', 'K', 'L', 'M', 'N', 'O', 'P', 'Q', 'R', 'S', 'T', 'U', 'V',
-    'W', 'X', 'Y', 'Z', 'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k',
-    'l', 'm', 'n', 'o', 'p', 'q', 'r', 's', 't', 'u', 'v', 'w', 'x', 'y', 'z',
-    '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '+', '/', 'A', 'B', 'C',
-    'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M', 'N', 'O', 'P', 'Q', 'R',
-    'S', 'T', 'U', 'V', 'W', 'X', 'Y', 'Z', 'a', 'b', 'c', 'd', 'e', 'f', 'g',
-    'h', 'i', 'j', 'k', 'l', 'm', 'n', 'o', 'p', 'q', 'r', 's', 't', 'u', 'v',
-    'w', 'x', 'y', 'z', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '+',
-    '/'};
-
-constexpr uint32_t d0[256] = {
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x000000f8, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x000000fc,
-    0x000000d0, 0x000000d4, 0x000000d8, 0x000000dc, 0x000000e0, 0x000000e4,
-    0x000000e8, 0x000000ec, 0x000000f0, 0x000000f4, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x00000000,
-    0x00000004, 0x00000008, 0x0000000c, 0x00000010, 0x00000014, 0x00000018,
-    0x0000001c, 0x00000020, 0x00000024, 0x00000028, 0x0000002c, 0x00000030,
-    0x00000034, 0x00000038, 0x0000003c, 0x00000040, 0x00000044, 0x00000048,
-    0x0000004c, 0x00000050, 0x00000054, 0x00000058, 0x0000005c, 0x00000060,
-    0x00000064, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x00000068, 0x0000006c, 0x00000070, 0x00000074, 0x00000078,
-    0x0000007c, 0x00000080, 0x00000084, 0x00000088, 0x0000008c, 0x00000090,
-    0x00000094, 0x00000098, 0x0000009c, 0x000000a0, 0x000000a4, 0x000000a8,
-    0x000000ac, 0x000000b0, 0x000000b4, 0x000000b8, 0x000000bc, 0x000000c0,
-    0x000000c4, 0x000000c8, 0x000000cc, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff};
-
-constexpr uint32_t d1[256] = {
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x0000e003, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x0000f003,
-    0x00004003, 0x00005003, 0x00006003, 0x00007003, 0x00008003, 0x00009003,
-    0x0000a003, 0x0000b003, 0x0000c003, 0x0000d003, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x00000000,
-    0x00001000, 0x00002000, 0x00003000, 0x00004000, 0x00005000, 0x00006000,
-    0x00007000, 0x00008000, 0x00009000, 0x0000a000, 0x0000b000, 0x0000c000,
-    0x0000d000, 0x0000e000, 0x0000f000, 0x00000001, 0x00001001, 0x00002001,
-    0x00003001, 0x00004001, 0x00005001, 0x00006001, 0x00007001, 0x00008001,
-    0x00009001, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x0000a001, 0x0000b001, 0x0000c001, 0x0000d001, 0x0000e001,
-    0x0000f001, 0x00000002, 0x00001002, 0x00002002, 0x00003002, 0x00004002,
-    0x00005002, 0x00006002, 0x00007002, 0x00008002, 0x00009002, 0x0000a002,
-    0x0000b002, 0x0000c002, 0x0000d002, 0x0000e002, 0x0000f002, 0x00000003,
-    0x00001003, 0x00002003, 0x00003003, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff};
-
-constexpr uint32_t d2[256] = {
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x00800f00, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x00c00f00,
-    0x00000d00, 0x00400d00, 0x00800d00, 0x00c00d00, 0x00000e00, 0x00400e00,
-    0x00800e00, 0x00c00e00, 0x00000f00, 0x00400f00, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x00000000,
-    0x00400000, 0x00800000, 0x00c00000, 0x00000100, 0x00400100, 0x00800100,
-    0x00c00100, 0x00000200, 0x00400200, 0x00800200, 0x00c00200, 0x00000300,
-    0x00400300, 0x00800300, 0x00c00300, 0x00000400, 0x00400400, 0x00800400,
-    0x00c00400, 0x00000500, 0x00400500, 0x00800500, 0x00c00500, 0x00000600,
-    0x00400600, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x00800600, 0x00c00600, 0x00000700, 0x00400700, 0x00800700,
-    0x00c00700, 0x00000800, 0x00400800, 0x00800800, 0x00c00800, 0x00000900,
-    0x00400900, 0x00800900, 0x00c00900, 0x00000a00, 0x00400a00, 0x00800a00,
-    0x00c00a00, 0x00000b00, 0x00400b00, 0x00800b00, 0x00c00b00, 0x00000c00,
-    0x00400c00, 0x00800c00, 0x00c00c00, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff};
-
-constexpr uint32_t d3[256] = {
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x003e0000, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x003f0000,
-    0x00340000, 0x00350000, 0x00360000, 0x00370000, 0x00380000, 0x00390000,
-    0x003a0000, 0x003b0000, 0x003c0000, 0x003d0000, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x00000000,
-    0x00010000, 0x00020000, 0x00030000, 0x00040000, 0x00050000, 0x00060000,
-    0x00070000, 0x00080000, 0x00090000, 0x000a0000, 0x000b0000, 0x000c0000,
-    0x000d0000, 0x000e0000, 0x000f0000, 0x00100000, 0x00110000, 0x00120000,
-    0x00130000, 0x00140000, 0x00150000, 0x00160000, 0x00170000, 0x00180000,
-    0x00190000, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x001a0000, 0x001b0000, 0x001c0000, 0x001d0000, 0x001e0000,
-    0x001f0000, 0x00200000, 0x00210000, 0x00220000, 0x00230000, 0x00240000,
-    0x00250000, 0x00260000, 0x00270000, 0x00280000, 0x00290000, 0x002a0000,
-    0x002b0000, 0x002c0000, 0x002d0000, 0x002e0000, 0x002f0000, 0x00300000,
-    0x00310000, 0x00320000, 0x00330000, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff};
-} // namespace base64_default
-
-namespace base64_url {
-
-constexpr char e0[256] = {
-    'A', 'A', 'A', 'A', 'B', 'B', 'B', 'B', 'C', 'C', 'C', 'C', 'D', 'D', 'D',
-    'D', 'E', 'E', 'E', 'E', 'F', 'F', 'F', 'F', 'G', 'G', 'G', 'G', 'H', 'H',
-    'H', 'H', 'I', 'I', 'I', 'I', 'J', 'J', 'J', 'J', 'K', 'K', 'K', 'K', 'L',
-    'L', 'L', 'L', 'M', 'M', 'M', 'M', 'N', 'N', 'N', 'N', 'O', 'O', 'O', 'O',
-    'P', 'P', 'P', 'P', 'Q', 'Q', 'Q', 'Q', 'R', 'R', 'R', 'R', 'S', 'S', 'S',
-    'S', 'T', 'T', 'T', 'T', 'U', 'U', 'U', 'U', 'V', 'V', 'V', 'V', 'W', 'W',
-    'W', 'W', 'X', 'X', 'X', 'X', 'Y', 'Y', 'Y', 'Y', 'Z', 'Z', 'Z', 'Z', 'a',
-    'a', 'a', 'a', 'b', 'b', 'b', 'b', 'c', 'c', 'c', 'c', 'd', 'd', 'd', 'd',
-    'e', 'e', 'e', 'e', 'f', 'f', 'f', 'f', 'g', 'g', 'g', 'g', 'h', 'h', 'h',
-    'h', 'i', 'i', 'i', 'i', 'j', 'j', 'j', 'j', 'k', 'k', 'k', 'k', 'l', 'l',
-    'l', 'l', 'm', 'm', 'm', 'm', 'n', 'n', 'n', 'n', 'o', 'o', 'o', 'o', 'p',
-    'p', 'p', 'p', 'q', 'q', 'q', 'q', 'r', 'r', 'r', 'r', 's', 's', 's', 's',
-    't', 't', 't', 't', 'u', 'u', 'u', 'u', 'v', 'v', 'v', 'v', 'w', 'w', 'w',
-    'w', 'x', 'x', 'x', 'x', 'y', 'y', 'y', 'y', 'z', 'z', 'z', 'z', '0', '0',
-    '0', '0', '1', '1', '1', '1', '2', '2', '2', '2', '3', '3', '3', '3', '4',
-    '4', '4', '4', '5', '5', '5', '5', '6', '6', '6', '6', '7', '7', '7', '7',
-    '8', '8', '8', '8', '9', '9', '9', '9', '-', '-', '-', '-', '_', '_', '_',
-    '_'};
-
-constexpr char e1[256] = {
-    'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M', 'N', 'O',
-    'P', 'Q', 'R', 'S', 'T', 'U', 'V', 'W', 'X', 'Y', 'Z', 'a', 'b', 'c', 'd',
-    'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l', 'm', 'n', 'o', 'p', 'q', 'r', 's',
-    't', 'u', 'v', 'w', 'x', 'y', 'z', '0', '1', '2', '3', '4', '5', '6', '7',
-    '8', '9', '-', '_', 'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K',
-    'L', 'M', 'N', 'O', 'P', 'Q', 'R', 'S', 'T', 'U', 'V', 'W', 'X', 'Y', 'Z',
-    'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l', 'm', 'n', 'o',
-    'p', 'q', 'r', 's', 't', 'u', 'v', 'w', 'x', 'y', 'z', '0', '1', '2', '3',
-    '4', '5', '6', '7', '8', '9', '-', '_', 'A', 'B', 'C', 'D', 'E', 'F', 'G',
-    'H', 'I', 'J', 'K', 'L', 'M', 'N', 'O', 'P', 'Q', 'R', 'S', 'T', 'U', 'V',
-    'W', 'X', 'Y', 'Z', 'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k',
-    'l', 'm', 'n', 'o', 'p', 'q', 'r', 's', 't', 'u', 'v', 'w', 'x', 'y', 'z',
-    '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '-', '_', 'A', 'B', 'C',
-    'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M', 'N', 'O', 'P', 'Q', 'R',
-    'S', 'T', 'U', 'V', 'W', 'X', 'Y', 'Z', 'a', 'b', 'c', 'd', 'e', 'f', 'g',
-    'h', 'i', 'j', 'k', 'l', 'm', 'n', 'o', 'p', 'q', 'r', 's', 't', 'u', 'v',
-    'w', 'x', 'y', 'z', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '-',
-    '_'};
-
-constexpr char e2[256] = {
-    'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M', 'N', 'O',
-    'P', 'Q', 'R', 'S', 'T', 'U', 'V', 'W', 'X', 'Y', 'Z', 'a', 'b', 'c', 'd',
-    'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l', 'm', 'n', 'o', 'p', 'q', 'r', 's',
-    't', 'u', 'v', 'w', 'x', 'y', 'z', '0', '1', '2', '3', '4', '5', '6', '7',
-    '8', '9', '-', '_', 'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K',
-    'L', 'M', 'N', 'O', 'P', 'Q', 'R', 'S', 'T', 'U', 'V', 'W', 'X', 'Y', 'Z',
-    'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l', 'm', 'n', 'o',
-    'p', 'q', 'r', 's', 't', 'u', 'v', 'w', 'x', 'y', 'z', '0', '1', '2', '3',
-    '4', '5', '6', '7', '8', '9', '-', '_', 'A', 'B', 'C', 'D', 'E', 'F', 'G',
-    'H', 'I', 'J', 'K', 'L', 'M', 'N', 'O', 'P', 'Q', 'R', 'S', 'T', 'U', 'V',
-    'W', 'X', 'Y', 'Z', 'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k',
-    'l', 'm', 'n', 'o', 'p', 'q', 'r', 's', 't', 'u', 'v', 'w', 'x', 'y', 'z',
-    '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '-', '_', 'A', 'B', 'C',
-    'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M', 'N', 'O', 'P', 'Q', 'R',
-    'S', 'T', 'U', 'V', 'W', 'X', 'Y', 'Z', 'a', 'b', 'c', 'd', 'e', 'f', 'g',
-    'h', 'i', 'j', 'k', 'l', 'm', 'n', 'o', 'p', 'q', 'r', 's', 't', 'u', 'v',
-    'w', 'x', 'y', 'z', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '-',
-    '_'};
-
-constexpr uint32_t d0[256] = {
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x000000f8, 0x01ffffff, 0x01ffffff,
-    0x000000d0, 0x000000d4, 0x000000d8, 0x000000dc, 0x000000e0, 0x000000e4,
-    0x000000e8, 0x000000ec, 0x000000f0, 0x000000f4, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x00000000,
-    0x00000004, 0x00000008, 0x0000000c, 0x00000010, 0x00000014, 0x00000018,
-    0x0000001c, 0x00000020, 0x00000024, 0x00000028, 0x0000002c, 0x00000030,
-    0x00000034, 0x00000038, 0x0000003c, 0x00000040, 0x00000044, 0x00000048,
-    0x0000004c, 0x00000050, 0x00000054, 0x00000058, 0x0000005c, 0x00000060,
-    0x00000064, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x000000fc,
-    0x01ffffff, 0x00000068, 0x0000006c, 0x00000070, 0x00000074, 0x00000078,
-    0x0000007c, 0x00000080, 0x00000084, 0x00000088, 0x0000008c, 0x00000090,
-    0x00000094, 0x00000098, 0x0000009c, 0x000000a0, 0x000000a4, 0x000000a8,
-    0x000000ac, 0x000000b0, 0x000000b4, 0x000000b8, 0x000000bc, 0x000000c0,
-    0x000000c4, 0x000000c8, 0x000000cc, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff};
-constexpr uint32_t d1[256] = {
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x0000e003, 0x01ffffff, 0x01ffffff,
-    0x00004003, 0x00005003, 0x00006003, 0x00007003, 0x00008003, 0x00009003,
-    0x0000a003, 0x0000b003, 0x0000c003, 0x0000d003, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x00000000,
-    0x00001000, 0x00002000, 0x00003000, 0x00004000, 0x00005000, 0x00006000,
-    0x00007000, 0x00008000, 0x00009000, 0x0000a000, 0x0000b000, 0x0000c000,
-    0x0000d000, 0x0000e000, 0x0000f000, 0x00000001, 0x00001001, 0x00002001,
-    0x00003001, 0x00004001, 0x00005001, 0x00006001, 0x00007001, 0x00008001,
-    0x00009001, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x0000f003,
-    0x01ffffff, 0x0000a001, 0x0000b001, 0x0000c001, 0x0000d001, 0x0000e001,
-    0x0000f001, 0x00000002, 0x00001002, 0x00002002, 0x00003002, 0x00004002,
-    0x00005002, 0x00006002, 0x00007002, 0x00008002, 0x00009002, 0x0000a002,
-    0x0000b002, 0x0000c002, 0x0000d002, 0x0000e002, 0x0000f002, 0x00000003,
-    0x00001003, 0x00002003, 0x00003003, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff};
-constexpr uint32_t d2[256] = {
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x00800f00, 0x01ffffff, 0x01ffffff,
-    0x00000d00, 0x00400d00, 0x00800d00, 0x00c00d00, 0x00000e00, 0x00400e00,
-    0x00800e00, 0x00c00e00, 0x00000f00, 0x00400f00, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x00000000,
-    0x00400000, 0x00800000, 0x00c00000, 0x00000100, 0x00400100, 0x00800100,
-    0x00c00100, 0x00000200, 0x00400200, 0x00800200, 0x00c00200, 0x00000300,
-    0x00400300, 0x00800300, 0x00c00300, 0x00000400, 0x00400400, 0x00800400,
-    0x00c00400, 0x00000500, 0x00400500, 0x00800500, 0x00c00500, 0x00000600,
-    0x00400600, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x00c00f00,
-    0x01ffffff, 0x00800600, 0x00c00600, 0x00000700, 0x00400700, 0x00800700,
-    0x00c00700, 0x00000800, 0x00400800, 0x00800800, 0x00c00800, 0x00000900,
-    0x00400900, 0x00800900, 0x00c00900, 0x00000a00, 0x00400a00, 0x00800a00,
-    0x00c00a00, 0x00000b00, 0x00400b00, 0x00800b00, 0x00c00b00, 0x00000c00,
-    0x00400c00, 0x00800c00, 0x00c00c00, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff};
-constexpr uint32_t d3[256] = {
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x003e0000, 0x01ffffff, 0x01ffffff,
-    0x00340000, 0x00350000, 0x00360000, 0x00370000, 0x00380000, 0x00390000,
-    0x003a0000, 0x003b0000, 0x003c0000, 0x003d0000, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x00000000,
-    0x00010000, 0x00020000, 0x00030000, 0x00040000, 0x00050000, 0x00060000,
-    0x00070000, 0x00080000, 0x00090000, 0x000a0000, 0x000b0000, 0x000c0000,
-    0x000d0000, 0x000e0000, 0x000f0000, 0x00100000, 0x00110000, 0x00120000,
-    0x00130000, 0x00140000, 0x00150000, 0x00160000, 0x00170000, 0x00180000,
-    0x00190000, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x003f0000,
-    0x01ffffff, 0x001a0000, 0x001b0000, 0x001c0000, 0x001d0000, 0x001e0000,
-    0x001f0000, 0x00200000, 0x00210000, 0x00220000, 0x00230000, 0x00240000,
-    0x00250000, 0x00260000, 0x00270000, 0x00280000, 0x00290000, 0x002a0000,
-    0x002b0000, 0x002c0000, 0x002d0000, 0x002e0000, 0x002f0000, 0x00300000,
-    0x00310000, 0x00320000, 0x00330000, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff};
-} // namespace base64_url
-
-namespace base64_default_or_url {
-constexpr uint32_t d0[256] = {
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x000000f8, 0x01ffffff, 0x000000f8, 0x01ffffff, 0x000000fc,
-    0x000000d0, 0x000000d4, 0x000000d8, 0x000000dc, 0x000000e0, 0x000000e4,
-    0x000000e8, 0x000000ec, 0x000000f0, 0x000000f4, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x00000000,
-    0x00000004, 0x00000008, 0x0000000c, 0x00000010, 0x00000014, 0x00000018,
-    0x0000001c, 0x00000020, 0x00000024, 0x00000028, 0x0000002c, 0x00000030,
-    0x00000034, 0x00000038, 0x0000003c, 0x00000040, 0x00000044, 0x00000048,
-    0x0000004c, 0x00000050, 0x00000054, 0x00000058, 0x0000005c, 0x00000060,
-    0x00000064, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x000000fc,
-    0x01ffffff, 0x00000068, 0x0000006c, 0x00000070, 0x00000074, 0x00000078,
-    0x0000007c, 0x00000080, 0x00000084, 0x00000088, 0x0000008c, 0x00000090,
-    0x00000094, 0x00000098, 0x0000009c, 0x000000a0, 0x000000a4, 0x000000a8,
-    0x000000ac, 0x000000b0, 0x000000b4, 0x000000b8, 0x000000bc, 0x000000c0,
-    0x000000c4, 0x000000c8, 0x000000cc, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff};
-constexpr uint32_t d1[256] = {
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x0000e003, 0x01ffffff, 0x0000e003, 0x01ffffff, 0x0000f003,
-    0x00004003, 0x00005003, 0x00006003, 0x00007003, 0x00008003, 0x00009003,
-    0x0000a003, 0x0000b003, 0x0000c003, 0x0000d003, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x00000000,
-    0x00001000, 0x00002000, 0x00003000, 0x00004000, 0x00005000, 0x00006000,
-    0x00007000, 0x00008000, 0x00009000, 0x0000a000, 0x0000b000, 0x0000c000,
-    0x0000d000, 0x0000e000, 0x0000f000, 0x00000001, 0x00001001, 0x00002001,
-    0x00003001, 0x00004001, 0x00005001, 0x00006001, 0x00007001, 0x00008001,
-    0x00009001, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x0000f003,
-    0x01ffffff, 0x0000a001, 0x0000b001, 0x0000c001, 0x0000d001, 0x0000e001,
-    0x0000f001, 0x00000002, 0x00001002, 0x00002002, 0x00003002, 0x00004002,
-    0x00005002, 0x00006002, 0x00007002, 0x00008002, 0x00009002, 0x0000a002,
-    0x0000b002, 0x0000c002, 0x0000d002, 0x0000e002, 0x0000f002, 0x00000003,
-    0x00001003, 0x00002003, 0x00003003, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff};
-constexpr uint32_t d2[256] = {
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x00800f00, 0x01ffffff, 0x00800f00, 0x01ffffff, 0x00c00f00,
-    0x00000d00, 0x00400d00, 0x00800d00, 0x00c00d00, 0x00000e00, 0x00400e00,
-    0x00800e00, 0x00c00e00, 0x00000f00, 0x00400f00, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x00000000,
-    0x00400000, 0x00800000, 0x00c00000, 0x00000100, 0x00400100, 0x00800100,
-    0x00c00100, 0x00000200, 0x00400200, 0x00800200, 0x00c00200, 0x00000300,
-    0x00400300, 0x00800300, 0x00c00300, 0x00000400, 0x00400400, 0x00800400,
-    0x00c00400, 0x00000500, 0x00400500, 0x00800500, 0x00c00500, 0x00000600,
-    0x00400600, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x00c00f00,
-    0x01ffffff, 0x00800600, 0x00c00600, 0x00000700, 0x00400700, 0x00800700,
-    0x00c00700, 0x00000800, 0x00400800, 0x00800800, 0x00c00800, 0x00000900,
-    0x00400900, 0x00800900, 0x00c00900, 0x00000a00, 0x00400a00, 0x00800a00,
-    0x00c00a00, 0x00000b00, 0x00400b00, 0x00800b00, 0x00c00b00, 0x00000c00,
-    0x00400c00, 0x00800c00, 0x00c00c00, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff};
-constexpr uint32_t d3[256] = {
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x003e0000, 0x01ffffff, 0x003e0000, 0x01ffffff, 0x003f0000,
-    0x00340000, 0x00350000, 0x00360000, 0x00370000, 0x00380000, 0x00390000,
-    0x003a0000, 0x003b0000, 0x003c0000, 0x003d0000, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x00000000,
-    0x00010000, 0x00020000, 0x00030000, 0x00040000, 0x00050000, 0x00060000,
-    0x00070000, 0x00080000, 0x00090000, 0x000a0000, 0x000b0000, 0x000c0000,
-    0x000d0000, 0x000e0000, 0x000f0000, 0x00100000, 0x00110000, 0x00120000,
-    0x00130000, 0x00140000, 0x00150000, 0x00160000, 0x00170000, 0x00180000,
-    0x00190000, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x003f0000,
-    0x01ffffff, 0x001a0000, 0x001b0000, 0x001c0000, 0x001d0000, 0x001e0000,
-    0x001f0000, 0x00200000, 0x00210000, 0x00220000, 0x00230000, 0x00240000,
-    0x00250000, 0x00260000, 0x00270000, 0x00280000, 0x00290000, 0x002a0000,
-    0x002b0000, 0x002c0000, 0x002d0000, 0x002e0000, 0x002f0000, 0x00300000,
-    0x00310000, 0x00320000, 0x00330000, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff,
-    0x01ffffff, 0x01ffffff, 0x01ffffff, 0x01ffffff};
-} // namespace base64_default_or_url
-constexpr uint64_t thintable_epi8[256] = {
-    0x0706050403020100, 0x0007060504030201, 0x0007060504030200,
-    0x0000070605040302, 0x0007060504030100, 0x0000070605040301,
-    0x0000070605040300, 0x0000000706050403, 0x0007060504020100,
-    0x0000070605040201, 0x0000070605040200, 0x0000000706050402,
-    0x0000070605040100, 0x0000000706050401, 0x0000000706050400,
-    0x0000000007060504, 0x0007060503020100, 0x0000070605030201,
-    0x0000070605030200, 0x0000000706050302, 0x0000070605030100,
-    0x0000000706050301, 0x0000000706050300, 0x0000000007060503,
-    0x0000070605020100, 0x0000000706050201, 0x0000000706050200,
-    0x0000000007060502, 0x0000000706050100, 0x0000000007060501,
-    0x0000000007060500, 0x0000000000070605, 0x0007060403020100,
-    0x0000070604030201, 0x0000070604030200, 0x0000000706040302,
-    0x0000070604030100, 0x0000000706040301, 0x0000000706040300,
-    0x0000000007060403, 0x0000070604020100, 0x0000000706040201,
-    0x0000000706040200, 0x0000000007060402, 0x0000000706040100,
-    0x0000000007060401, 0x0000000007060400, 0x0000000000070604,
-    0x0000070603020100, 0x0000000706030201, 0x0000000706030200,
-    0x0000000007060302, 0x0000000706030100, 0x0000000007060301,
-    0x0000000007060300, 0x0000000000070603, 0x0000000706020100,
-    0x0000000007060201, 0x0000000007060200, 0x0000000000070602,
-    0x0000000007060100, 0x0000000000070601, 0x0000000000070600,
-    0x0000000000000706, 0x0007050403020100, 0x0000070504030201,
-    0x0000070504030200, 0x0000000705040302, 0x0000070504030100,
-    0x0000000705040301, 0x0000000705040300, 0x0000000007050403,
-    0x0000070504020100, 0x0000000705040201, 0x0000000705040200,
-    0x0000000007050402, 0x0000000705040100, 0x0000000007050401,
-    0x0000000007050400, 0x0000000000070504, 0x0000070503020100,
-    0x0000000705030201, 0x0000000705030200, 0x0000000007050302,
-    0x0000000705030100, 0x0000000007050301, 0x0000000007050300,
-    0x0000000000070503, 0x0000000705020100, 0x0000000007050201,
-    0x0000000007050200, 0x0000000000070502, 0x0000000007050100,
-    0x0000000000070501, 0x0000000000070500, 0x0000000000000705,
-    0x0000070403020100, 0x0000000704030201, 0x0000000704030200,
-    0x0000000007040302, 0x0000000704030100, 0x0000000007040301,
-    0x0000000007040300, 0x0000000000070403, 0x0000000704020100,
-    0x0000000007040201, 0x0000000007040200, 0x0000000000070402,
-    0x0000000007040100, 0x0000000000070401, 0x0000000000070400,
-    0x0000000000000704, 0x0000000703020100, 0x0000000007030201,
-    0x0000000007030200, 0x0000000000070302, 0x0000000007030100,
-    0x0000000000070301, 0x0000000000070300, 0x0000000000000703,
-    0x0000000007020100, 0x0000000000070201, 0x0000000000070200,
-    0x0000000000000702, 0x0000000000070100, 0x0000000000000701,
-    0x0000000000000700, 0x0000000000000007, 0x0006050403020100,
-    0x0000060504030201, 0x0000060504030200, 0x0000000605040302,
-    0x0000060504030100, 0x0000000605040301, 0x0000000605040300,
-    0x0000000006050403, 0x0000060504020100, 0x0000000605040201,
-    0x0000000605040200, 0x0000000006050402, 0x0000000605040100,
-    0x0000000006050401, 0x0000000006050400, 0x0000000000060504,
-    0x0000060503020100, 0x0000000605030201, 0x0000000605030200,
-    0x0000000006050302, 0x0000000605030100, 0x0000000006050301,
-    0x0000000006050300, 0x0000000000060503, 0x0000000605020100,
-    0x0000000006050201, 0x0000000006050200, 0x0000000000060502,
-    0x0000000006050100, 0x0000000000060501, 0x0000000000060500,
-    0x0000000000000605, 0x0000060403020100, 0x0000000604030201,
-    0x0000000604030200, 0x0000000006040302, 0x0000000604030100,
-    0x0000000006040301, 0x0000000006040300, 0x0000000000060403,
-    0x0000000604020100, 0x0000000006040201, 0x0000000006040200,
-    0x0000000000060402, 0x0000000006040100, 0x0000000000060401,
-    0x0000000000060400, 0x0000000000000604, 0x0000000603020100,
-    0x0000000006030201, 0x0000000006030200, 0x0000000000060302,
-    0x0000000006030100, 0x0000000000060301, 0x0000000000060300,
-    0x0000000000000603, 0x0000000006020100, 0x0000000000060201,
-    0x0000000000060200, 0x0000000000000602, 0x0000000000060100,
-    0x0000000000000601, 0x0000000000000600, 0x0000000000000006,
-    0x0000050403020100, 0x0000000504030201, 0x0000000504030200,
-    0x0000000005040302, 0x0000000504030100, 0x0000000005040301,
-    0x0000000005040300, 0x0000000000050403, 0x0000000504020100,
-    0x0000000005040201, 0x0000000005040200, 0x0000000000050402,
-    0x0000000005040100, 0x0000000000050401, 0x0000000000050400,
-    0x0000000000000504, 0x0000000503020100, 0x0000000005030201,
-    0x0000000005030200, 0x0000000000050302, 0x0000000005030100,
-    0x0000000000050301, 0x0000000000050300, 0x0000000000000503,
-    0x0000000005020100, 0x0000000000050201, 0x0000000000050200,
-    0x0000000000000502, 0x0000000000050100, 0x0000000000000501,
-    0x0000000000000500, 0x0000000000000005, 0x0000000403020100,
-    0x0000000004030201, 0x0000000004030200, 0x0000000000040302,
-    0x0000000004030100, 0x0000000000040301, 0x0000000000040300,
-    0x0000000000000403, 0x0000000004020100, 0x0000000000040201,
-    0x0000000000040200, 0x0000000000000402, 0x0000000000040100,
-    0x0000000000000401, 0x0000000000000400, 0x0000000000000004,
-    0x0000000003020100, 0x0000000000030201, 0x0000000000030200,
-    0x0000000000000302, 0x0000000000030100, 0x0000000000000301,
-    0x0000000000000300, 0x0000000000000003, 0x0000000000020100,
-    0x0000000000000201, 0x0000000000000200, 0x0000000000000002,
-    0x0000000000000100, 0x0000000000000001, 0x0000000000000000,
-    0x0000000000000000,
-};
-
-constexpr uint8_t pshufb_combine_table[272] = {
-    0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b,
-    0x0c, 0x0d, 0x0e, 0x0f, 0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x08,
-    0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0xff, 0x00, 0x01, 0x02, 0x03,
-    0x04, 0x05, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0xff, 0xff,
-    0x00, 0x01, 0x02, 0x03, 0x04, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e,
-    0x0f, 0xff, 0xff, 0xff, 0x00, 0x01, 0x02, 0x03, 0x08, 0x09, 0x0a, 0x0b,
-    0x0c, 0x0d, 0x0e, 0x0f, 0xff, 0xff, 0xff, 0xff, 0x00, 0x01, 0x02, 0x08,
-    0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0xff, 0xff, 0xff, 0xff, 0xff,
-    0x00, 0x01, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0xff, 0xff,
-    0xff, 0xff, 0xff, 0xff, 0x00, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e,
-    0x0f, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x08, 0x09, 0x0a, 0x0b,
-    0x0c, 0x0d, 0x0e, 0x0f, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
-};
-
-constexpr unsigned char BitsSetTable256mul2[256] = {
-    0,  2,  2,  4,  2,  4,  4,  6,  2,  4,  4,  6,  4,  6,  6,  8,  2,  4,  4,
-    6,  4,  6,  6,  8,  4,  6,  6,  8,  6,  8,  8,  10, 2,  4,  4,  6,  4,  6,
-    6,  8,  4,  6,  6,  8,  6,  8,  8,  10, 4,  6,  6,  8,  6,  8,  8,  10, 6,
-    8,  8,  10, 8,  10, 10, 12, 2,  4,  4,  6,  4,  6,  6,  8,  4,  6,  6,  8,
-    6,  8,  8,  10, 4,  6,  6,  8,  6,  8,  8,  10, 6,  8,  8,  10, 8,  10, 10,
-    12, 4,  6,  6,  8,  6,  8,  8,  10, 6,  8,  8,  10, 8,  10, 10, 12, 6,  8,
-    8,  10, 8,  10, 10, 12, 8,  10, 10, 12, 10, 12, 12, 14, 2,  4,  4,  6,  4,
-    6,  6,  8,  4,  6,  6,  8,  6,  8,  8,  10, 4,  6,  6,  8,  6,  8,  8,  10,
-    6,  8,  8,  10, 8,  10, 10, 12, 4,  6,  6,  8,  6,  8,  8,  10, 6,  8,  8,
-    10, 8,  10, 10, 12, 6,  8,  8,  10, 8,  10, 10, 12, 8,  10, 10, 12, 10, 12,
-    12, 14, 4,  6,  6,  8,  6,  8,  8,  10, 6,  8,  8,  10, 8,  10, 10, 12, 6,
-    8,  8,  10, 8,  10, 10, 12, 8,  10, 10, 12, 10, 12, 12, 14, 6,  8,  8,  10,
-    8,  10, 10, 12, 8,  10, 10, 12, 10, 12, 12, 14, 8,  10, 10, 12, 10, 12, 12,
-    14, 10, 12, 12, 14, 12, 14, 14, 16};
-
-constexpr uint8_t to_base64_value[] = {
-    255, 255, 255, 255, 255, 255, 255, 255, 255, 64,  64,  255, 64,  64,  255,
-    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
-    255, 255, 64,  255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 62,  255,
-    255, 255, 63,  52,  53,  54,  55,  56,  57,  58,  59,  60,  61,  255, 255,
-    255, 255, 255, 255, 255, 0,   1,   2,   3,   4,   5,   6,   7,   8,   9,
-    10,  11,  12,  13,  14,  15,  16,  17,  18,  19,  20,  21,  22,  23,  24,
-    25,  255, 255, 255, 255, 255, 255, 26,  27,  28,  29,  30,  31,  32,  33,
-    34,  35,  36,  37,  38,  39,  40,  41,  42,  43,  44,  45,  46,  47,  48,
-    49,  50,  51,  255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
-    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
-    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
-    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
-    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
-    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
-    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
-    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
-    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
-    255};
-
-constexpr uint8_t to_base64_url_value[] = {
-    255, 255, 255, 255, 255, 255, 255, 255, 255, 64,  64,  255, 64,  64,  255,
-    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
-    255, 255, 64,  255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
-    62,  255, 255, 52,  53,  54,  55,  56,  57,  58,  59,  60,  61,  255, 255,
-    255, 255, 255, 255, 255, 0,   1,   2,   3,   4,   5,   6,   7,   8,   9,
-    10,  11,  12,  13,  14,  15,  16,  17,  18,  19,  20,  21,  22,  23,  24,
-    25,  255, 255, 255, 255, 63,  255, 26,  27,  28,  29,  30,  31,  32,  33,
-    34,  35,  36,  37,  38,  39,  40,  41,  42,  43,  44,  45,  46,  47,  48,
-    49,  50,  51,  255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
-    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
-    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
-    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
-    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
-    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
-    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
-    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
-    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
-    255};
-
-constexpr uint8_t to_base64_default_or_url_value[] = {
-    255, 255, 255, 255, 255, 255, 255, 255, 255, 64,  64,  255, 64,  64,  255,
-    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
-    255, 255, 64,  255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 62,  255,
-    62,  255, 63,  52,  53,  54,  55,  56,  57,  58,  59,  60,  61,  255, 255,
-    255, 255, 255, 255, 255, 0,   1,   2,   3,   4,   5,   6,   7,   8,   9,
-    10,  11,  12,  13,  14,  15,  16,  17,  18,  19,  20,  21,  22,  23,  24,
-    25,  255, 255, 255, 255, 63,  255, 26,  27,  28,  29,  30,  31,  32,  33,
-    34,  35,  36,  37,  38,  39,  40,  41,  42,  43,  44,  45,  46,  47,  48,
-    49,  50,  51,  255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
-    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
-    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
-    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
-    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
-    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
-    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
-    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
-    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
-    255};
-
-static_assert(sizeof(to_base64_value) == 256,
-              "to_base64_value must have 256 elements");
-static_assert(sizeof(to_base64_url_value) == 256,
-              "to_base64_url_value must have 256 elements");
-static_assert(to_base64_value[uint8_t(' ')] == 64,
-              "space must be == 64 in to_base64_value");
-static_assert(to_base64_url_value[uint8_t(' ')] == 64,
-              "space must be == 64 in to_base64_url_value");
-static_assert(to_base64_value[uint8_t('\t')] == 64,
-              "tab must be == 64 in to_base64_value");
-static_assert(to_base64_url_value[uint8_t('\t')] == 64,
-              "tab must be == 64 in to_base64_url_value");
-static_assert(to_base64_value[uint8_t('\r')] == 64,
-              "cr must be == 64 in to_base64_value");
-static_assert(to_base64_url_value[uint8_t('\r')] == 64,
-              "cr must be == 64 in to_base64_url_value");
-static_assert(to_base64_value[uint8_t('\n')] == 64,
-              "lf must be == 64 in to_base64_value");
-static_assert(to_base64_url_value[uint8_t('\n')] == 64,
-              "lf must be == 64 in to_base64_url_value");
-static_assert(to_base64_value[uint8_t('\f')] == 64,
-              "ff must be == 64 in to_base64_value");
-static_assert(to_base64_url_value[uint8_t('\f')] == 64,
-              "ff must be == 64 in to_base64_url_value");
-static_assert(to_base64_value[uint8_t('+')] == 62,
-              "+ must be == 62 in to_base64_value");
-static_assert(to_base64_url_value[uint8_t('-')] == 62,
-              "- must be == 62 in to_base64_url_value");
-static_assert(to_base64_value[uint8_t('/')] == 63,
-              "/ must be == 63 in to_base64_value");
-static_assert(to_base64_url_value[uint8_t('_')] == 63,
-              "_ must be == 63 in to_base64_url_value");
-} // namespace base64
-} // namespace tables
-} // unnamed namespace
-} // namespace simdutf
-
-#endif // SIMDUTF_BASE64_TABLES_H
-/* end file include/simdutf/base64_tables.h */
-/* begin file include/simdutf/scalar/base64.h */
-#ifndef SIMDUTF_BASE64_H
-#define SIMDUTF_BASE64_H
-
-#include <algorithm>
-#include <cstddef>
-#include <cstdint>
-#include <cstring>
-#include <iostream>
-
-namespace simdutf {
-namespace scalar {
-namespace {
-namespace base64 {
-
-// This function is not expected to be fast. Do not use in long loops.
-// In most instances you should be using is_ignorable.
-template <class char_type> bool is_ascii_white_space(char_type c) {
-  return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f';
-}
-
-template <class char_type> simdutf_constexpr23 bool is_eight_byte(char_type c) {
-  if simdutf_constexpr (sizeof(char_type) == 1) {
-    return true;
-  }
-  return uint8_t(c) == c;
-}
-
-template <class char_type>
-simdutf_constexpr23 bool is_ignorable(char_type c,
-                                      simdutf::base64_options options) {
-  const uint8_t *to_base64 =
-      (options & base64_default_or_url)
-          ? tables::base64::to_base64_default_or_url_value
-          : ((options & base64_url) ? tables::base64::to_base64_url_value
-                                    : tables::base64::to_base64_value);
-  const bool ignore_garbage =
-      (options == base64_options::base64_url_accept_garbage) ||
-      (options == base64_options::base64_default_accept_garbage) ||
-      (options == base64_options::base64_default_or_url_accept_garbage);
-  uint8_t code = to_base64[uint8_t(c)];
-  if (is_eight_byte(c) && code <= 63) {
-    return false;
-  }
-  if (is_eight_byte(c) && code == 64) {
-    return true;
-  }
-  return ignore_garbage;
-}
-template <class char_type>
-simdutf_constexpr23 bool is_base64(char_type c,
-                                   simdutf::base64_options options) {
-  const uint8_t *to_base64 =
-      (options & base64_default_or_url)
-          ? tables::base64::to_base64_default_or_url_value
-          : ((options & base64_url) ? tables::base64::to_base64_url_value
-                                    : tables::base64::to_base64_value);
-  uint8_t code = to_base64[uint8_t(c)];
-  if (is_eight_byte(c) && code <= 63) {
-    return true;
-  }
-  return false;
-}
-
-template <class char_type>
-simdutf_constexpr23 bool is_base64_or_padding(char_type c,
-                                              simdutf::base64_options options) {
-  const uint8_t *to_base64 =
-      (options & base64_default_or_url)
-          ? tables::base64::to_base64_default_or_url_value
-          : ((options & base64_url) ? tables::base64::to_base64_url_value
-                                    : tables::base64::to_base64_value);
-  if (c == '=') {
-    return true;
-  }
-  uint8_t code = to_base64[uint8_t(c)];
-  if (is_eight_byte(c) && code <= 63) {
-    return true;
-  }
-  return false;
-}
-
-template <class char_type>
-bool is_ignorable_or_padding(char_type c, simdutf::base64_options options) {
-  return is_ignorable(c, options) || c == '=';
-}
-
-struct reduced_input {
-  size_t equalsigns;    // number of padding characters '=', typically 0, 1, 2.
-  size_t equallocation; // location of the first padding character if any
-  size_t srclen;        // length of the input buffer before padding
-  size_t full_input_length; // length of the input buffer with padding but
-                            // without ignorable characters
-};
-
-// find the end of the base64 input buffer
-// It returns the number of padding characters, the location of the first
-// padding character if any, the length of the input buffer before padding
-// and the length of the input buffer with padding. The input buffer is not
-// modified. The function assumes that there are at most two padding characters.
-template <class char_type>
-simdutf_constexpr23 reduced_input find_end(const char_type *src, size_t srclen,
-                                           simdutf::base64_options options) {
-  const uint8_t *to_base64 =
-      (options & base64_default_or_url)
-          ? tables::base64::to_base64_default_or_url_value
-          : ((options & base64_url) ? tables::base64::to_base64_url_value
-                                    : tables::base64::to_base64_value);
-  const bool ignore_garbage =
-      (options == base64_options::base64_url_accept_garbage) ||
-      (options == base64_options::base64_default_accept_garbage) ||
-      (options == base64_options::base64_default_or_url_accept_garbage);
-
-  size_t equalsigns = 0;
-  // We intentionally include trailing spaces in the full input length.
-  // See https://github.com/simdutf/simdutf/issues/824
-  size_t full_input_length = srclen;
-  // skip trailing spaces
-  while (!ignore_garbage && srclen > 0 &&
-         scalar::base64::is_eight_byte(src[srclen - 1]) &&
-         to_base64[uint8_t(src[srclen - 1])] == 64) {
-    srclen--;
-  }
-  size_t equallocation =
-      srclen; // location of the first padding character if any
-  if (ignore_garbage) {
-    // Technically, we don't need to find the first padding character, we can
-    // just change our algorithms, but it adds substantial complexity.
-    auto it = simdutf::find(src, src + srclen, '=');
-    if (it != src + srclen) {
-      equallocation = it - src;
-      equalsigns = 1;
-      srclen = equallocation;
-      full_input_length = equallocation + 1;
-    }
-    return {equalsigns, equallocation, srclen, full_input_length};
-  }
-  if (!ignore_garbage && srclen > 0 && src[srclen - 1] == '=') {
-    // This is the last '=' sign.
-    equallocation = srclen - 1;
-    srclen--;
-    equalsigns = 1;
-    // skip trailing spaces
-    while (srclen > 0 && scalar::base64::is_eight_byte(src[srclen - 1]) &&
-           to_base64[uint8_t(src[srclen - 1])] == 64) {
-      srclen--;
-    }
-    if (srclen > 0 && src[srclen - 1] == '=') {
-      // This is the second '=' sign.
-      equallocation = srclen - 1;
-      srclen--;
-      equalsigns = 2;
-    }
-  }
-  return {equalsigns, equallocation, srclen, full_input_length};
-}
-
-// Returns true upon success. The destination buffer must be large enough.
-// This functions assumes that the padding (=) has been removed.
-// if check_capacity is true, it will check that the destination buffer is
-// large enough. If it is not, it will return OUTPUT_BUFFER_TOO_SMALL.
-template <bool check_capacity, class char_type>
-simdutf_constexpr23 full_result base64_tail_decode_impl(
-    char *dst, size_t outlen, const char_type *src, size_t length,
-    size_t padding_characters, // number of padding characters
-                               // '=', typically 0, 1, 2.
-    base64_options options, last_chunk_handling_options last_chunk_options) {
-  char *dstend = dst + outlen;
-  (void)dstend;
-  // This looks like 10 branches, but we expect the compiler to resolve this to
-  // two branches (easily predicted):
-  const uint8_t *to_base64 =
-      (options & base64_default_or_url)
-          ? tables::base64::to_base64_default_or_url_value
-          : ((options & base64_url) ? tables::base64::to_base64_url_value
-                                    : tables::base64::to_base64_value);
-  const uint32_t *d0 =
-      (options & base64_default_or_url)
-          ? tables::base64::base64_default_or_url::d0
-          : ((options & base64_url) ? tables::base64::base64_url::d0
-                                    : tables::base64::base64_default::d0);
-  const uint32_t *d1 =
-      (options & base64_default_or_url)
-          ? tables::base64::base64_default_or_url::d1
-          : ((options & base64_url) ? tables::base64::base64_url::d1
-                                    : tables::base64::base64_default::d1);
-  const uint32_t *d2 =
-      (options & base64_default_or_url)
-          ? tables::base64::base64_default_or_url::d2
-          : ((options & base64_url) ? tables::base64::base64_url::d2
-                                    : tables::base64::base64_default::d2);
-  const uint32_t *d3 =
-      (options & base64_default_or_url)
-          ? tables::base64::base64_default_or_url::d3
-          : ((options & base64_url) ? tables::base64::base64_url::d3
-                                    : tables::base64::base64_default::d3);
-  const bool ignore_garbage =
-      (options == base64_options::base64_url_accept_garbage) ||
-      (options == base64_options::base64_default_accept_garbage) ||
-      (options == base64_options::base64_default_or_url_accept_garbage);
-
-  const char_type *srcend = src + length;
-  const char_type *srcinit = src;
-  const char *dstinit = dst;
-
-  uint32_t x;
-  size_t idx;
-  uint8_t buffer[4];
-  while (true) {
-    while (srcend - src >= 4 && is_eight_byte(src[0]) &&
-           is_eight_byte(src[1]) && is_eight_byte(src[2]) &&
-           is_eight_byte(src[3]) &&
-           (x = d0[uint8_t(src[0])] | d1[uint8_t(src[1])] |
-                d2[uint8_t(src[2])] | d3[uint8_t(src[3])]) < 0x01FFFFFF) {
-      if (check_capacity && dstend - dst < 3) {
-        return {OUTPUT_BUFFER_TOO_SMALL, size_t(src - srcinit),
-                size_t(dst - dstinit)};
-      }
-      *dst++ = static_cast<char>(x & 0xFF);
-      *dst++ = static_cast<char>((x >> 8) & 0xFF);
-      *dst++ = static_cast<char>((x >> 16) & 0xFF);
-      src += 4;
-    }
-    const char_type *srccur = src;
-    idx = 0;
-    // we need at least four characters.
-#ifdef __clang__
-    // If possible, we read four characters at a time. (It is an optimization.)
-    if (ignore_garbage && src + 4 <= srcend) {
-      char_type c0 = src[0];
-      char_type c1 = src[1];
-      char_type c2 = src[2];
-      char_type c3 = src[3];
-
-      uint8_t code0 = to_base64[uint8_t(c0)];
-      uint8_t code1 = to_base64[uint8_t(c1)];
-      uint8_t code2 = to_base64[uint8_t(c2)];
-      uint8_t code3 = to_base64[uint8_t(c3)];
-
-      buffer[idx] = code0;
-      idx += (is_eight_byte(c0) && code0 <= 63);
-      buffer[idx] = code1;
-      idx += (is_eight_byte(c1) && code1 <= 63);
-      buffer[idx] = code2;
-      idx += (is_eight_byte(c2) && code2 <= 63);
-      buffer[idx] = code3;
-      idx += (is_eight_byte(c3) && code3 <= 63);
-      src += 4;
-    }
-#endif
-    while ((idx < 4) && (src < srcend)) {
-      char_type c = *src;
-
-      uint8_t code = to_base64[uint8_t(c)];
-      buffer[idx] = uint8_t(code);
-      if (is_eight_byte(c) && code <= 63) {
-        idx++;
-      } else if (!ignore_garbage &&
-                 (code > 64 || !scalar::base64::is_eight_byte(c))) {
-        return {INVALID_BASE64_CHARACTER, size_t(src - srcinit),
-                size_t(dst - dstinit)};
-      } else {
-        // We have a space or a newline or garbage. We ignore it.
-      }
-      src++;
-    }
-    if (idx != 4) {
-      simdutf_log_assert(idx < 4, "idx should be less than 4");
-      // We never should have that the number of base64 characters + the
-      // number of padding characters is more than 4.
-      if (!ignore_garbage && (idx + padding_characters > 4)) {
-        return {INVALID_BASE64_CHARACTER, size_t(src - srcinit),
-                size_t(dst - dstinit), true};
-      }
-
-      // The idea here is that in loose mode,
-      // if there is padding at all, it must be used
-      // to form 4-wise chunk. However, in loose mode,
-      // we do accept no padding at all.
-      if (!ignore_garbage &&
-          last_chunk_options == last_chunk_handling_options::loose &&
-          (idx >= 2) && padding_characters > 0 &&
-          ((idx + padding_characters) & 3) != 0) {
-        return {INVALID_BASE64_CHARACTER, size_t(src - srcinit),
-                size_t(dst - dstinit), true};
-      } else
-
-        // The idea here is that in strict mode, we do not want to accept
-        // incomplete base64 chunks. So if the chunk was otherwise valid, we
-        // return BASE64_INPUT_REMAINDER.
-        if (!ignore_garbage &&
-            last_chunk_options == last_chunk_handling_options::strict &&
-            (idx >= 2) && ((idx + padding_characters) & 3) != 0) {
-          // The partial chunk was at src - idx
-          return {BASE64_INPUT_REMAINDER, size_t(src - srcinit),
-                  size_t(dst - dstinit), true};
-        } else
-          // If there is a partial chunk with insufficient padding, with
-          // stop_before_partial, we need to just ignore it. In "only full"
-          // mode, skip the minute there are padding characters.
-          if ((last_chunk_options ==
-                   last_chunk_handling_options::stop_before_partial &&
-               (padding_characters + idx < 4) && (idx != 0) &&
-               (idx >= 2 || padding_characters == 0)) ||
-              (last_chunk_options ==
-                   last_chunk_handling_options::only_full_chunks &&
-               (idx >= 2 || padding_characters == 0))) {
-            // partial means that we are *not* going to consume the read
-            // characters. We need to rewind the src pointer.
-            src = srccur;
-            return {SUCCESS, size_t(src - srcinit), size_t(dst - dstinit)};
-          } else {
-            if (idx == 2) {
-              uint32_t triple = (uint32_t(buffer[0]) << 3 * 6) +
-                                (uint32_t(buffer[1]) << 2 * 6);
-              if (!ignore_garbage &&
-                  (last_chunk_options == last_chunk_handling_options::strict) &&
-                  (triple & 0xffff)) {
-                return {BASE64_EXTRA_BITS, size_t(src - srcinit),
-                        size_t(dst - dstinit)};
-              }
-              if (check_capacity && dstend - dst < 1) {
-                return {OUTPUT_BUFFER_TOO_SMALL, size_t(srccur - srcinit),
-                        size_t(dst - dstinit)};
-              }
-              *dst++ = static_cast<char>((triple >> 16) & 0xFF);
-            } else if (idx == 3) {
-              uint32_t triple = (uint32_t(buffer[0]) << 3 * 6) +
-                                (uint32_t(buffer[1]) << 2 * 6) +
-                                (uint32_t(buffer[2]) << 1 * 6);
-              if (!ignore_garbage &&
-                  (last_chunk_options == last_chunk_handling_options::strict) &&
-                  (triple & 0xff)) {
-                return {BASE64_EXTRA_BITS, size_t(src - srcinit),
-                        size_t(dst - dstinit)};
-              }
-              if (check_capacity && dstend - dst < 2) {
-                return {OUTPUT_BUFFER_TOO_SMALL, size_t(srccur - srcinit),
-                        size_t(dst - dstinit)};
-              }
-              *dst++ = static_cast<char>((triple >> 16) & 0xFF);
-              *dst++ = static_cast<char>((triple >> 8) & 0xFF);
-            } else if (!ignore_garbage && idx == 1 &&
-                       (!is_partial(last_chunk_options) ||
-                        (is_partial(last_chunk_options) &&
-                         padding_characters > 0))) {
-              return {BASE64_INPUT_REMAINDER, size_t(src - srcinit),
-                      size_t(dst - dstinit)};
-            } else if (!ignore_garbage && idx == 0 && padding_characters > 0) {
-              return {INVALID_BASE64_CHARACTER, size_t(src - srcinit),
-                      size_t(dst - dstinit), true};
-            }
-            return {SUCCESS, size_t(src - srcinit), size_t(dst - dstinit)};
-          }
-    }
-    if (check_capacity && dstend - dst < 3) {
-      return {OUTPUT_BUFFER_TOO_SMALL, size_t(srccur - srcinit),
-              size_t(dst - dstinit)};
-    }
-    uint32_t triple =
-        (uint32_t(buffer[0]) << 3 * 6) + (uint32_t(buffer[1]) << 2 * 6) +
-        (uint32_t(buffer[2]) << 1 * 6) + (uint32_t(buffer[3]) << 0 * 6);
-    *dst++ = static_cast<char>((triple >> 16) & 0xFF);
-    *dst++ = static_cast<char>((triple >> 8) & 0xFF);
-    *dst++ = static_cast<char>(triple & 0xFF);
-  }
-}
-
-template <class char_type>
-simdutf_constexpr23 full_result base64_tail_decode(
-    char *dst, const char_type *src, size_t length,
-    size_t padding_characters, // number of padding characters
-                               // '=', typically 0, 1, 2.
-    base64_options options, last_chunk_handling_options last_chunk_options) {
-  return base64_tail_decode_impl<false>(dst, 0, src, length, padding_characters,
-                                        options, last_chunk_options);
-}
-
-// like base64_tail_decode, but it will not write past the end of the output
-// buffer. The outlen parameter is modified to reflect the number of bytes
-// written. This functions assumes that the padding (=) has been removed.
-//
-template <class char_type>
-simdutf_constexpr23 full_result base64_tail_decode_safe(
-    char *dst, size_t outlen, const char_type *src, size_t length,
-    size_t padding_characters, // number of padding characters
-                               // '=', typically 0, 1, 2.
-    base64_options options, last_chunk_handling_options last_chunk_options) {
-  return base64_tail_decode_impl<true>(dst, outlen, src, length,
-                                       padding_characters, options,
-                                       last_chunk_options);
-}
-
-inline simdutf_constexpr23 full_result
-patch_tail_result(full_result r, size_t previous_input, size_t previous_output,
-                  size_t equallocation, size_t full_input_length,
-                  last_chunk_handling_options last_chunk_options) {
-  r.input_count += previous_input;
-  r.output_count += previous_output;
-  if (r.padding_error) {
-    r.input_count = equallocation;
-  }
-
-  if (r.error == error_code::SUCCESS) {
-    if (!is_partial(last_chunk_options)) {
-      // A success when we are not in stop_before_partial mode.
-      // means that we have consumed the whole input buffer.
-      r.input_count = full_input_length;
-    } else if (r.output_count % 3 != 0) {
-      r.input_count = full_input_length;
-    }
-  }
-  return r;
-}
-
-// Returns the number of bytes written. The destination buffer must be large
-// enough. It will add padding (=) if needed.
-template <bool use_lines = false>
-simdutf_constexpr23 size_t tail_encode_base64_impl(
-    char *dst, const char *src, size_t srclen, base64_options options,
-    size_t line_length = simdutf::default_line_length, size_t line_offset = 0) {
-  if simdutf_constexpr (use_lines) {
-    // sanitize line_length and starting_line_offset.
-    // line_length must be greater than 3.
-    if (line_length < 4) {
-      line_length = 4;
-    }
-    simdutf_log_assert(line_offset <= line_length,
-                       "line_offset should be less than line_length");
-  }
-  // By default, we use padding if we are not using the URL variant.
-  // This is check with ((options & base64_url) == 0) which returns true if we
-  // are not using the URL variant. However, we also allow 'inversion' of the
-  // convention with the base64_reverse_padding option. If the
-  // base64_reverse_padding option is set, we use padding if we are using the
-  // URL variant, and we omit it if we are not using the URL variant. This is
-  // checked with
-  // ((options & base64_reverse_padding) == base64_reverse_padding).
-  bool use_padding =
-      ((options & base64_url) == 0) ^
-      ((options & base64_reverse_padding) == base64_reverse_padding);
-  // This looks like 3 branches, but we expect the compiler to resolve this to
-  // a single branch:
-  const char *e0 = (options & base64_url) ? tables::base64::base64_url::e0
-                                          : tables::base64::base64_default::e0;
-  const char *e1 = (options & base64_url) ? tables::base64::base64_url::e1
-                                          : tables::base64::base64_default::e1;
-  const char *e2 = (options & base64_url) ? tables::base64::base64_url::e2
-                                          : tables::base64::base64_default::e2;
-  char *out = dst;
-  size_t i = 0;
-  uint8_t t1, t2, t3;
-  for (; i + 2 < srclen; i += 3) {
-    t1 = uint8_t(src[i]);
-    t2 = uint8_t(src[i + 1]);
-    t3 = uint8_t(src[i + 2]);
-    if simdutf_constexpr (use_lines) {
-      if (line_offset + 3 >= line_length) {
-        if (line_offset == line_length) {
-          *out++ = '\n';
-          *out++ = e0[t1];
-          *out++ = e1[((t1 & 0x03) << 4) | ((t2 >> 4) & 0x0F)];
-          *out++ = e1[((t2 & 0x0F) << 2) | ((t3 >> 6) & 0x03)];
-          *out++ = e2[t3];
-          line_offset = 4;
-        } else if (line_offset + 1 == line_length) {
-          *out++ = e0[t1];
-          *out++ = '\n';
-          *out++ = e1[((t1 & 0x03) << 4) | ((t2 >> 4) & 0x0F)];
-          *out++ = e1[((t2 & 0x0F) << 2) | ((t3 >> 6) & 0x03)];
-          *out++ = e2[t3];
-          line_offset = 3;
-        } else if (line_offset + 2 == line_length) {
-          *out++ = e0[t1];
-          *out++ = e1[((t1 & 0x03) << 4) | ((t2 >> 4) & 0x0F)];
-          *out++ = '\n';
-          *out++ = e1[((t2 & 0x0F) << 2) | ((t3 >> 6) & 0x03)];
-          *out++ = e2[t3];
-          line_offset = 2;
-        } else if (line_offset + 3 == line_length) {
-          *out++ = e0[t1];
-          *out++ = e1[((t1 & 0x03) << 4) | ((t2 >> 4) & 0x0F)];
-          *out++ = e1[((t2 & 0x0F) << 2) | ((t3 >> 6) & 0x03)];
-          *out++ = '\n';
-          *out++ = e2[t3];
-          line_offset = 1;
-        }
-      } else {
-        *out++ = e0[t1];
-        *out++ = e1[((t1 & 0x03) << 4) | ((t2 >> 4) & 0x0F)];
-        *out++ = e1[((t2 & 0x0F) << 2) | ((t3 >> 6) & 0x03)];
-        *out++ = e2[t3];
-        line_offset += 4;
-      }
-    } else {
-      *out++ = e0[t1];
-      *out++ = e1[((t1 & 0x03) << 4) | ((t2 >> 4) & 0x0F)];
-      *out++ = e1[((t2 & 0x0F) << 2) | ((t3 >> 6) & 0x03)];
-      *out++ = e2[t3];
-    }
-  }
-  switch (srclen - i) {
-  case 0:
-    break;
-  case 1:
-    t1 = uint8_t(src[i]);
-    if simdutf_constexpr (use_lines) {
-      if (use_padding) {
-        if (line_offset + 3 >= line_length) {
-          if (line_offset == line_length) {
-            *out++ = '\n';
-            *out++ = e0[t1];
-            *out++ = e1[(t1 & 0x03) << 4];
-            *out++ = '=';
-            *out++ = '=';
-          } else if (line_offset + 1 == line_length) {
-            *out++ = e0[t1];
-            *out++ = '\n';
-            *out++ = e1[(t1 & 0x03) << 4];
-            *out++ = '=';
-            *out++ = '=';
-          } else if (line_offset + 2 == line_length) {
-            *out++ = e0[t1];
-            *out++ = e1[(t1 & 0x03) << 4];
-            *out++ = '\n';
-            *out++ = '=';
-            *out++ = '=';
-          } else if (line_offset + 3 == line_length) {
-            *out++ = e0[t1];
-            *out++ = e1[(t1 & 0x03) << 4];
-            *out++ = '=';
-            *out++ = '\n';
-            *out++ = '=';
-          }
-        } else {
-          *out++ = e0[t1];
-          *out++ = e1[(t1 & 0x03) << 4];
-          *out++ = '=';
-          *out++ = '=';
-        }
-      } else {
-        if (line_offset + 2 >= line_length) {
-          if (line_offset == line_length) {
-            *out++ = '\n';
-            *out++ = e0[uint8_t(src[i])];
-            *out++ = e1[(uint8_t(src[i]) & 0x03) << 4];
-          } else if (line_offset + 1 == line_length) {
-            *out++ = e0[uint8_t(src[i])];
-            *out++ = '\n';
-            *out++ = e1[(uint8_t(src[i]) & 0x03) << 4];
-          } else {
-            *out++ = e0[uint8_t(src[i])];
-            *out++ = e1[(uint8_t(src[i]) & 0x03) << 4];
-            // *out++ = '\n'; ==> no newline at the end of the output
-          }
-        } else {
-          *out++ = e0[uint8_t(src[i])];
-          *out++ = e1[(uint8_t(src[i]) & 0x03) << 4];
-        }
-      }
-    } else {
-      *out++ = e0[t1];
-      *out++ = e1[(t1 & 0x03) << 4];
-      if (use_padding) {
-        *out++ = '=';
-        *out++ = '=';
-      }
-    }
-    break;
-  default: /* case 2 */
-    t1 = uint8_t(src[i]);
-    t2 = uint8_t(src[i + 1]);
-    if simdutf_constexpr (use_lines) {
-      if (use_padding) {
-        if (line_offset + 3 >= line_length) {
-          if (line_offset == line_length) {
-            *out++ = '\n';
-            *out++ = e0[t1];
-            *out++ = e1[((t1 & 0x03) << 4) | ((t2 >> 4) & 0x0F)];
-            *out++ = e2[(t2 & 0x0F) << 2];
-            *out++ = '=';
-          } else if (line_offset + 1 == line_length) {
-            *out++ = e0[t1];
-            *out++ = '\n';
-            *out++ = e1[((t1 & 0x03) << 4) | ((t2 >> 4) & 0x0F)];
-            *out++ = e2[(t2 & 0x0F) << 2];
-            *out++ = '=';
-          } else if (line_offset + 2 == line_length) {
-            *out++ = e0[t1];
-            *out++ = e1[((t1 & 0x03) << 4) | ((t2 >> 4) & 0x0F)];
-            *out++ = '\n';
-            *out++ = e2[(t2 & 0x0F) << 2];
-            *out++ = '=';
-          } else if (line_offset + 3 == line_length) {
-            *out++ = e0[t1];
-            *out++ = e1[((t1 & 0x03) << 4) | ((t2 >> 4) & 0x0F)];
-            *out++ = e2[(t2 & 0x0F) << 2];
-            *out++ = '\n';
-            *out++ = '=';
-          }
-        } else {
-          *out++ = e0[t1];
-          *out++ = e1[((t1 & 0x03) << 4) | ((t2 >> 4) & 0x0F)];
-          *out++ = e2[(t2 & 0x0F) << 2];
-          *out++ = '=';
-        }
-      } else {
-        if (line_offset + 3 >= line_length) {
-          if (line_offset == line_length) {
-            *out++ = '\n';
-            *out++ = e0[t1];
-            *out++ = e1[((t1 & 0x03) << 4) | ((t2 >> 4) & 0x0F)];
-            *out++ = e2[(t2 & 0x0F) << 2];
-          } else if (line_offset + 1 == line_length) {
-            *out++ = e0[t1];
-            *out++ = '\n';
-            *out++ = e1[((t1 & 0x03) << 4) | ((t2 >> 4) & 0x0F)];
-            *out++ = e2[(t2 & 0x0F) << 2];
-          } else if (line_offset + 2 == line_length) {
-            *out++ = e0[t1];
-            *out++ = e1[((t1 & 0x03) << 4) | ((t2 >> 4) & 0x0F)];
-            *out++ = '\n';
-            *out++ = e2[(t2 & 0x0F) << 2];
-          } else {
-            *out++ = e0[t1];
-            *out++ = e1[((t1 & 0x03) << 4) | ((t2 >> 4) & 0x0F)];
-            *out++ = e2[(t2 & 0x0F) << 2];
-            // *out++ = '\n'; ==> no newline at the end of the output
-          }
-        } else {
-          *out++ = e0[t1];
-          *out++ = e1[((t1 & 0x03) << 4) | ((t2 >> 4) & 0x0F)];
-          *out++ = e2[(t2 & 0x0F) << 2];
-        }
-      }
-    } else {
-      *out++ = e0[t1];
-      *out++ = e1[((t1 & 0x03) << 4) | ((t2 >> 4) & 0x0F)];
-      *out++ = e2[(t2 & 0x0F) << 2];
-      if (use_padding) {
-        *out++ = '=';
-      }
-    }
-  }
-  return (size_t)(out - dst);
-}
-
-// Returns the number of bytes written. The destination buffer must be large
-// enough. It will add padding (=) if needed.
-inline simdutf_constexpr23 size_t tail_encode_base64(char *dst, const char *src,
-                                                     size_t srclen,
-                                                     base64_options options) {
-  return tail_encode_base64_impl(dst, src, srclen, options);
-}
-
-template <class InputPtr>
-simdutf_warn_unused simdutf_constexpr23 size_t
-maximal_binary_length_from_base64(InputPtr input, size_t length) noexcept {
-  // We process the padding characters ('=') at the end to make sure
-  // that we return an exact result when the input has no ignorable characters
-  // (e.g., spaces).
-  size_t padding = 0;
-  if (length > 0) {
-    if (input[length - 1] == '=') {
-      padding++;
-      if (length > 1 && input[length - 2] == '=') {
-        padding++;
-      }
-    }
-  }
-  // The input is not otherwise processed for ignorable characters or
-  // validation, so that the function runs in constant time (very fast). In
-  // practice, base64 inputs without ignorable characters are common and the
-  // common case are line separated inputs with relatively long lines (e.g., 76
-  // characters) which leads this function to a slight (1%) overestimation of
-  // the output size.
-  //
-  // Of course, some inputs might contain an arbitrary number of spaces or
-  // newlines, which would make this function return a very pessimistic output
-  // size but systems that produce base64 outputs typically do not do that and
-  // if they do, they do not care much about minimizing memory usage.
-  //
-  // In specialized applications, users may know that their input is line
-  // separated, which can be checked very quickly by by iterating (e.g., over 76
-  // character chunks, looking for the linefeed characters only). We could
-  // provide a specialized function for that, but it is not clear that the added
-  // complexity is worth it for us.
-  //
-  size_t actual_length = length - padding;
-  if (actual_length % 4 <= 1) {
-    return actual_length / 4 * 3;
-  }
-  // if we have a valid input, then the remainder must be 2 or 3 adding one or
-  // two extra bytes.
-  return actual_length / 4 * 3 + (actual_length % 4) - 1;
-}
-
-template <typename char_type>
-simdutf_warn_unused simdutf_constexpr23 full_result
-base64_to_binary_details_impl(
-    const char_type *input, size_t length, char *output, base64_options options,
-    last_chunk_handling_options last_chunk_options) noexcept {
-  const bool ignore_garbage =
-      (options == base64_options::base64_url_accept_garbage) ||
-      (options == base64_options::base64_default_accept_garbage) ||
-      (options == base64_options::base64_default_or_url_accept_garbage);
-  auto ri = simdutf::scalar::base64::find_end(input, length, options);
-  size_t equallocation = ri.equallocation;
-  size_t equalsigns = ri.equalsigns;
-  length = ri.srclen;
-  size_t full_input_length = ri.full_input_length;
-  if (length == 0) {
-    if (!ignore_garbage && equalsigns > 0) {
-      return {INVALID_BASE64_CHARACTER, equallocation, 0};
-    }
-    return {SUCCESS, full_input_length, 0};
-  }
-  full_result r = scalar::base64::base64_tail_decode(
-      output, input, length, equalsigns, options, last_chunk_options);
-  r = scalar::base64::patch_tail_result(r, 0, 0, equallocation,
-                                        full_input_length, last_chunk_options);
-  if (!is_partial(last_chunk_options) && r.error == error_code::SUCCESS &&
-      equalsigns > 0 && !ignore_garbage) {
-    // additional checks
-    if ((r.output_count % 3 == 0) ||
-        ((r.output_count % 3) + 1 + equalsigns != 4)) {
-      return {INVALID_BASE64_CHARACTER, equallocation, r.output_count};
-    }
-  }
-  // When is_partial(last_chunk_options) is true, we must either end with
-  // the end of the stream (beyond whitespace) or right after a non-ignorable
-  // character or at the very beginning of the stream.
-  // See https://tc39.es/proposal-arraybuffer-base64/spec/#sec-frombase64
-  if (is_partial(last_chunk_options) && r.error == error_code::SUCCESS &&
-      r.input_count < full_input_length) {
-    // First check if we can extend the input to the end of the stream
-    while (r.input_count < full_input_length &&
-           base64_ignorable(*(input + r.input_count), options)) {
-      r.input_count++;
-    }
-    // If we are still not at the end of the stream, then we must backtrack
-    // to the last non-ignorable character.
-    if (r.input_count < full_input_length) {
-      while (r.input_count > 0 &&
-             base64_ignorable(*(input + r.input_count - 1), options)) {
-        r.input_count--;
-      }
-    }
-  }
-  return r;
-}
-
-template <typename char_type>
-simdutf_constexpr23 simdutf_warn_unused full_result
-base64_to_binary_details_safe_impl(
-    const char_type *input, size_t length, char *output, size_t outlen,
-    base64_options options,
-    last_chunk_handling_options last_chunk_options) noexcept {
-  const bool ignore_garbage =
-      (options == base64_options::base64_url_accept_garbage) ||
-      (options == base64_options::base64_default_accept_garbage) ||
-      (options == base64_options::base64_default_or_url_accept_garbage);
-  auto ri = simdutf::scalar::base64::find_end(input, length, options);
-  size_t equallocation = ri.equallocation;
-  size_t equalsigns = ri.equalsigns;
-  length = ri.srclen;
-  size_t full_input_length = ri.full_input_length;
-  if (length == 0) {
-    if (!ignore_garbage && equalsigns > 0) {
-      return {INVALID_BASE64_CHARACTER, equallocation, 0};
-    }
-    return {SUCCESS, full_input_length, 0};
-  }
-  full_result r = scalar::base64::base64_tail_decode_safe(
-      output, outlen, input, length, equalsigns, options, last_chunk_options);
-  r = scalar::base64::patch_tail_result(r, 0, 0, equallocation,
-                                        full_input_length, last_chunk_options);
-  if (!is_partial(last_chunk_options) && r.error == error_code::SUCCESS &&
-      equalsigns > 0 && !ignore_garbage) {
-    // additional checks
-    if ((r.output_count % 3 == 0) ||
-        ((r.output_count % 3) + 1 + equalsigns != 4)) {
-      return {INVALID_BASE64_CHARACTER, equallocation, r.output_count};
-    }
-  }
-
-  // When is_partial(last_chunk_options) is true, we must either end with
-  // the end of the stream (beyond whitespace) or right after a non-ignorable
-  // character or at the very beginning of the stream.
-  // See https://tc39.es/proposal-arraybuffer-base64/spec/#sec-frombase64
-  if (is_partial(last_chunk_options) && r.error == error_code::SUCCESS &&
-      r.input_count < full_input_length) {
-    // First check if we can extend the input to the end of the stream
-    while (r.input_count < full_input_length &&
-           base64_ignorable(*(input + r.input_count), options)) {
-      r.input_count++;
-    }
-    // If we are still not at the end of the stream, then we must backtrack
-    // to the last non-ignorable character.
-    if (r.input_count < full_input_length) {
-      while (r.input_count > 0 &&
-             base64_ignorable(*(input + r.input_count - 1), options)) {
-        r.input_count--;
-      }
-    }
-  }
-  return r;
-}
-
-simdutf_warn_unused simdutf_constexpr23 size_t
-base64_length_from_binary(size_t length, base64_options options) noexcept {
-  // By default, we use padding if we are not using the URL variant.
-  // This is check with ((options & base64_url) == 0) which returns true if we
-  // are not using the URL variant. However, we also allow 'inversion' of the
-  // convention with the base64_reverse_padding option. If the
-  // base64_reverse_padding option is set, we use padding if we are using the
-  // URL variant, and we omit it if we are not using the URL variant. This is
-  // checked with
-  // ((options & base64_reverse_padding) == base64_reverse_padding).
-  bool use_padding =
-      ((options & base64_url) == 0) ^
-      ((options & base64_reverse_padding) == base64_reverse_padding);
-  if (!use_padding) {
-    return length / 3 * 4 + ((length % 3) ? (length % 3) + 1 : 0);
-  }
-  return (length + 2) / 3 *
-         4; // We use padding to make the length a multiple of 4.
-}
-
-simdutf_warn_unused simdutf_constexpr23 size_t
-base64_length_from_binary_with_lines(size_t length, base64_options options,
-                                     size_t line_length) noexcept {
-  if (length == 0) {
-    return 0;
-  }
-  size_t base64_length =
-      scalar::base64::base64_length_from_binary(length, options);
-  if (line_length < 4) {
-    line_length = 4;
-  }
-  size_t lines =
-      (base64_length + line_length - 1) / line_length; // number of lines
-  return base64_length + lines - 1;
-}
-
-// Return the length of the prefix that contains count base64 characters.
-// Thus, if count is 3, the function returns the length of the prefix
-// that contains 3 base64 characters.
-// The function returns (size_t)-1 if there is not enough base64 characters in
-// the input.
-template <typename char_type>
-simdutf_warn_unused size_t prefix_length(size_t count,
-                                         simdutf::base64_options options,
-                                         const char_type *input,
-                                         size_t length) noexcept {
-  size_t i = 0;
-  while (i < length && is_ignorable(input[i], options)) {
-    i++;
-  }
-  if (count == 0) {
-    return i; // duh!
-  }
-  for (; i < length; i++) {
-    if (is_ignorable(input[i], options)) {
-      continue;
-    }
-    // We have a base64 character or a padding character.
-    count--;
-    if (count == 0) {
-      return i + 1;
-    }
-  }
-  simdutf_log_assert(false, "You never get here");
-
-  return -1; // should never happen
-}
-
-} // namespace base64
-} // unnamed namespace
-} // namespace scalar
-} // namespace simdutf
-
-#endif
-/* end file include/simdutf/scalar/base64.h */
-
-namespace simdutf {
-
-  #if SIMDUTF_CPLUSPLUS17
-inline std::string_view to_string(base64_options options) {
-  switch (options) {
-  case base64_default:
-    return "base64_default";
-  case base64_url:
-    return "base64_url";
-  case base64_reverse_padding:
-    return "base64_reverse_padding";
-  case base64_url_with_padding:
-    return "base64_url_with_padding";
-  case base64_default_accept_garbage:
-    return "base64_default_accept_garbage";
-  case base64_url_accept_garbage:
-    return "base64_url_accept_garbage";
-  case base64_default_or_url:
-    return "base64_default_or_url";
-  case base64_default_or_url_accept_garbage:
-    return "base64_default_or_url_accept_garbage";
-  }
-  return "<unknown>";
-}
-  #endif // SIMDUTF_CPLUSPLUS17
-
-  #if SIMDUTF_CPLUSPLUS17
-inline std::string_view to_string(last_chunk_handling_options options) {
-  switch (options) {
-  case loose:
-    return "loose";
-  case strict:
-    return "strict";
-  case stop_before_partial:
-    return "stop_before_partial";
-  case only_full_chunks:
-    return "only_full_chunks";
-  }
-  return "<unknown>";
-}
-  #endif
-
-/**
- * Provide the maximal binary length in bytes given the base64 input.
- * As long as the input does not contain ignorable characters (e.g., ASCII
- * spaces or linefeed characters), the result is exact. In particular, the
- * function checks for padding characters.
- *
- * The function is fast (constant time). It checks up to two characters at
- * the end of the string. The input is not otherwise validated or read.
- *
- * @param input         the base64 input to process
- * @param length        the length of the base64 input in bytes
- * @return maximum number of binary bytes
- */
-simdutf_warn_unused size_t
-maximal_binary_length_from_base64(const char *input, size_t length) noexcept;
-  #if SIMDUTF_SPAN
-simdutf_really_inline simdutf_warn_unused simdutf_constexpr23 size_t
-maximal_binary_length_from_base64(
-    const detail::input_span_of_byte_like auto &input) noexcept {
-    #if SIMDUTF_CPLUSPLUS23
-  if consteval {
-    return scalar::base64::maximal_binary_length_from_base64(
-        detail::constexpr_cast_ptr<uint8_t>(input.data()), input.size());
-  } else
-    #endif
-  {
-    return maximal_binary_length_from_base64(
-        reinterpret_cast<const char *>(input.data()), input.size());
-  }
-}
-  #endif // SIMDUTF_SPAN
-
-/**
- * Provide the maximal binary length in bytes given the base64 input.
- * As long as the input does not contain ignorable characters (e.g., ASCII
- * spaces or linefeed characters), the result is exact. In particular, the
- * function checks for padding characters.
- *
- * The function is fast (constant time). It checks up to two characters at
- * the end of the string. The input is not otherwise validated or read.
- *
- * @param input         the base64 input to process, in ASCII stored as 16-bit
- * units
- * @param length        the length of the base64 input in 16-bit units
- * @return maximal number of binary bytes
- */
-simdutf_warn_unused size_t maximal_binary_length_from_base64(
-    const char16_t *input, size_t length) noexcept;
-  #if SIMDUTF_SPAN
-simdutf_really_inline simdutf_warn_unused simdutf_constexpr23 size_t
-maximal_binary_length_from_base64(std::span<const char16_t> input) noexcept {
-    #if SIMDUTF_CPLUSPLUS23
-  if consteval {
-    return scalar::base64::maximal_binary_length_from_base64(input.data(),
-                                                             input.size());
-  } else
-    #endif
-  {
-    return maximal_binary_length_from_base64(input.data(), input.size());
-  }
-}
-  #endif // SIMDUTF_SPAN
-
-/**
- * Convert a base64 input to a binary output.
- *
- * This function follows the WHATWG forgiving-base64 format, which means that it
- * will ignore any ASCII spaces in the input. You may provide a padded input
- * (with one or two equal signs at the end) or an unpadded input (without any
- * equal signs at the end).
- *
- * See https://infra.spec.whatwg.org/#forgiving-base64-decode
- *
- * This function will fail in case of invalid input. When last_chunk_options =
- * loose, there are two possible reasons for failure: the input contains a
- * number of base64 characters that when divided by 4, leaves a single remainder
- * character (BASE64_INPUT_REMAINDER), or the input contains a character that is
- * not a valid base64 character (INVALID_BASE64_CHARACTER).
- *
- * When the error is INVALID_BASE64_CHARACTER, r.count contains the index in the
- * input where the invalid character was found. When the error is
- * BASE64_INPUT_REMAINDER, then r.count contains the number of bytes decoded.
- *
- * The default option (simdutf::base64_default) expects the characters `+` and
- * `/` as part of its alphabet. The URL option (simdutf::base64_url) expects the
- * characters `-` and `_` as part of its alphabet.
- *
- * The padding (`=`) is validated if present. There may be at most two padding
- * characters at the end of the input. If there are any padding characters, the
- * total number of characters (excluding spaces but including padding
- * characters) must be divisible by four.
- *
- * You should call this function with a buffer that is at least
- * maximal_binary_length_from_base64(input, length) bytes long. If you fail to
- * provide that much space, the function may cause a buffer overflow.
- *
- * Advanced users may want to tailor how the last chunk is handled. By default,
- * we use a loose (forgiving) approach but we also support a strict approach
- * as well as a stop_before_partial approach, as per the following proposal:
- *
- * https://tc39.es/proposal-arraybuffer-base64/spec/#sec-frombase64
- *
- * @param input         the base64 string to process
- * @param length        the length of the string in bytes
- * @param output        the pointer to a buffer that can hold the conversion
- * result (should be at least maximal_binary_length_from_base64(input, length)
- * bytes long).
- * @param options       the base64 options to use, usually base64_default or
- * base64_url, and base64_default by default.
- * @param last_chunk_options the last chunk handling options,
- * last_chunk_handling_options::loose by default
- * but can also be last_chunk_handling_options::strict or
- * last_chunk_handling_options::stop_before_partial.
- * @return a result pair struct (of type simdutf::result containing the two
- * fields error and count) with an error code and either position of the error
- * (in the input in bytes) if any, or the number of bytes written if successful.
- */
-simdutf_warn_unused result base64_to_binary(
-    const char *input, size_t length, char *output,
-    base64_options options = base64_default,
-    last_chunk_handling_options last_chunk_options = loose) noexcept;
-  #if SIMDUTF_SPAN
-simdutf_really_inline simdutf_warn_unused simdutf_constexpr23 result
-base64_to_binary(
-    const detail::input_span_of_byte_like auto &input,
-    detail::output_span_of_byte_like auto &&binary_output,
-    base64_options options = base64_default,
-    last_chunk_handling_options last_chunk_options = loose) noexcept {
-    #if SIMDUTF_CPLUSPLUS23
-  if consteval {
-    return scalar::base64::base64_to_binary_details_impl(
-        input.data(), input.size(), binary_output.data(), options,
-        last_chunk_options);
-  } else
-    #endif
-  {
-    return base64_to_binary(reinterpret_cast<const char *>(input.data()),
-                            input.size(),
-                            reinterpret_cast<char *>(binary_output.data()),
-                            options, last_chunk_options);
-  }
-}
-  #endif // SIMDUTF_SPAN
-
-/**
- * Provide the base64 length in bytes given the length of a binary input.
- *
- * @param length        the length of the input in bytes
- * @return number of base64 bytes
- */
-inline simdutf_warn_unused simdutf_constexpr23 size_t base64_length_from_binary(
-    size_t length, base64_options options = base64_default) noexcept {
-  return scalar::base64::base64_length_from_binary(length, options);
-}
-
-/**
- * Provide the base64 length in bytes given the length of a binary input,
- * taking into account line breaks.
- *
- * @param length        the length of the input in bytes
- * @param line_length   the length of lines, must be at least 4 (otherwise it is
- * interpreted as 4),
- * @return number of base64 bytes
- */
-inline simdutf_warn_unused simdutf_constexpr23 size_t
-base64_length_from_binary_with_lines(
-    size_t length, base64_options options = base64_default,
-    size_t line_length = default_line_length) noexcept {
-  return scalar::base64::base64_length_from_binary_with_lines(length, options,
-                                                              line_length);
-}
-
-/**
- * Convert a binary input to a base64 output.
- *
- * The default option (simdutf::base64_default) uses the characters `+` and `/`
- * as part of its alphabet. Further, it adds padding (`=`) at the end of the
- * output to ensure that the output length is a multiple of four.
- *
- * The URL option (simdutf::base64_url) uses the characters `-` and `_` as part
- * of its alphabet. No padding is added at the end of the output.
- *
- * This function always succeeds.
- *
- * @param input         the binary to process
- * @param length        the length of the input in bytes
- * @param output        the pointer to a buffer that can hold the conversion
- * result (should be at least base64_length_from_binary(length) bytes long)
- * @param options       the base64 options to use, can be base64_default or
- * base64_url, is base64_default by default.
- * @return number of written bytes, will be equal to
- * base64_length_from_binary(length, options)
- */
-size_t binary_to_base64(const char *input, size_t length, char *output,
-                        base64_options options = base64_default) noexcept;
-  #if SIMDUTF_SPAN
-simdutf_really_inline simdutf_warn_unused simdutf_constexpr23 size_t
-binary_to_base64(const detail::input_span_of_byte_like auto &input,
-                 detail::output_span_of_byte_like auto &&binary_output,
-                 base64_options options = base64_default) noexcept {
-    #if SIMDUTF_CPLUSPLUS23
-  if consteval {
-    return scalar::base64::tail_encode_base64(
-        binary_output.data(), input.data(), input.size(), options);
-  } else
-    #endif
-  {
-    return binary_to_base64(
-        reinterpret_cast<const char *>(input.data()), input.size(),
-        reinterpret_cast<char *>(binary_output.data()), options);
-  }
-}
-  #endif // SIMDUTF_SPAN
-
-/**
- * Convert a binary input to a base64 output with line breaks.
- *
- * The default option (simdutf::base64_default) uses the characters `+` and `/`
- * as part of its alphabet. Further, it adds padding (`=`) at the end of the
- * output to ensure that the output length is a multiple of four.
- *
- * The URL option (simdutf::base64_url) uses the characters `-` and `_` as part
- * of its alphabet. No padding is added at the end of the output.
- *
- * This function always succeeds.
- *
- * @param input         the binary to process
- * @param length        the length of the input in bytes
- * @param output        the pointer to a buffer that can hold the conversion
- * result (should be at least base64_length_from_binary_with_lines(length,
- * options, line_length) bytes long)
- * @param line_length   the length of lines, must be at least 4 (otherwise it is
- * interpreted as 4),
- * @param options       the base64 options to use, can be base64_default or
- * base64_url, is base64_default by default.
- * @return number of written bytes, will be equal to
- * base64_length_from_binary_with_lines(length, options)
- */
-size_t
-binary_to_base64_with_lines(const char *input, size_t length, char *output,
-                            size_t line_length = simdutf::default_line_length,
-                            base64_options options = base64_default) noexcept;
-  #if SIMDUTF_SPAN
-simdutf_really_inline simdutf_warn_unused simdutf_constexpr23 size_t
-binary_to_base64_with_lines(
-    const detail::input_span_of_byte_like auto &input,
-    detail::output_span_of_byte_like auto &&binary_output,
-    size_t line_length = simdutf::default_line_length,
-    base64_options options = base64_default) noexcept {
-    #if SIMDUTF_CPLUSPLUS23
-  if consteval {
-    return scalar::base64::tail_encode_base64_impl<true>(
-        binary_output.data(), input.data(), input.size(), options, line_length);
-  } else
-    #endif
-  {
-    return binary_to_base64_with_lines(
-        reinterpret_cast<const char *>(input.data()), input.size(),
-        reinterpret_cast<char *>(binary_output.data()), line_length, options);
-  }
-}
-  #endif // SIMDUTF_SPAN
-
-  #if SIMDUTF_ATOMIC_REF
-/**
- * Convert a binary input to a base64 output, using atomic accesses.
- * This function comes with a potentially significant performance
- * penalty, but it may be useful in some cases where the input
- * buffers are shared between threads, to avoid undefined
- * behavior in case of data races.
- *
- * The function is for advanced users. Its main use case is when
- * to silence sanitizer warnings. We have no documented use case
- * where this function is actually necessary in terms of practical correctness.
- *
- * This function is only available when simdutf is compiled with
- * C++20 support and __cpp_lib_atomic_ref >= 201806L. You may check
- * the availability of this function by checking the macro
- * SIMDUTF_ATOMIC_REF.
- *
- * The default option (simdutf::base64_default) uses the characters `+` and `/`
- * as part of its alphabet. Further, it adds padding (`=`) at the end of the
- * output to ensure that the output length is a multiple of four.
- *
- * The URL option (simdutf::base64_url) uses the characters `-` and `_` as part
- * of its alphabet. No padding is added at the end of the output.
- *
- * This function always succeeds.
- *
- * This function is considered experimental. It is not tested by default
- * (see the CMake option SIMDUTF_ATOMIC_BASE64_TESTS) nor is it fuzz tested.
- * It is not documented in the public API documentation (README). It is
- * offered on a best effort basis. We rely on the community for further
- * testing and feedback.
- *
- * @brief atomic_binary_to_base64
- * @param input         the binary to process
- * @param length        the length of the input in bytes
- * @param output        the pointer to a buffer that can hold the conversion
- * result (should be at least base64_length_from_binary(length) bytes long)
- * @param options       the base64 options to use, can be base64_default or
- * base64_url, is base64_default by default.
- * @return number of written bytes, will be equal to
- * base64_length_from_binary(length, options)
- */
-size_t
-atomic_binary_to_base64(const char *input, size_t length, char *output,
-                        base64_options options = base64_default) noexcept;
-    #if SIMDUTF_SPAN
-simdutf_really_inline simdutf_warn_unused size_t
-atomic_binary_to_base64(const detail::input_span_of_byte_like auto &input,
-                        detail::output_span_of_byte_like auto &&binary_output,
-                        base64_options options = base64_default) noexcept {
-  return atomic_binary_to_base64(
-      reinterpret_cast<const char *>(input.data()), input.size(),
-      reinterpret_cast<char *>(binary_output.data()), options);
-}
-    #endif // SIMDUTF_SPAN
-  #endif   // SIMDUTF_ATOMIC_REF
-
-/**
- * Convert a base64 input to a binary output.
- *
- * This function follows the WHATWG forgiving-base64 format, which means that it
- * will ignore any ASCII spaces in the input. You may provide a padded input
- * (with one or two equal signs at the end) or an unpadded input (without any
- * equal signs at the end).
- *
- * See https://infra.spec.whatwg.org/#forgiving-base64-decode
- *
- * This function will fail in case of invalid input. When last_chunk_options =
- * loose, there are two possible reasons for failure: the input contains a
- * number of base64 characters that when divided by 4, leaves a single remainder
- * character (BASE64_INPUT_REMAINDER), or the input contains a character that is
- * not a valid base64 character (INVALID_BASE64_CHARACTER).
- *
- * When the error is INVALID_BASE64_CHARACTER, r.count contains the index in the
- * input where the invalid character was found. When the error is
- * BASE64_INPUT_REMAINDER, then r.count contains the number of bytes decoded.
- *
- * The default option (simdutf::base64_default) expects the characters `+` and
- * `/` as part of its alphabet. The URL option (simdutf::base64_url) expects the
- * characters `-` and `_` as part of its alphabet.
- *
- * The padding (`=`) is validated if present. There may be at most two padding
- * characters at the end of the input. If there are any padding characters, the
- * total number of characters (excluding spaces but including padding
- * characters) must be divisible by four.
- *
- * You should call this function with a buffer that is at least
- * maximal_binary_length_from_base64(input, length) bytes long. If you fail
- * to provide that much space, the function may cause a buffer overflow.
- *
- * Advanced users may want to tailor how the last chunk is handled. By default,
- * we use a loose (forgiving) approach but we also support a strict approach
- * as well as a stop_before_partial approach, as per the following proposal:
- *
- * https://tc39.es/proposal-arraybuffer-base64/spec/#sec-frombase64
- *
- * @param input         the base64 string to process, in ASCII stored as 16-bit
- * units
- * @param length        the length of the string in 16-bit units
- * @param output        the pointer to a buffer that can hold the conversion
- * result (should be at least maximal_binary_length_from_base64(input, length)
- * bytes long).
- * @param options       the base64 options to use, can be base64_default or
- * base64_url, is base64_default by default.
- * @param last_chunk_options the last chunk handling options,
- * last_chunk_handling_options::loose by default
- * but can also be last_chunk_handling_options::strict or
- * last_chunk_handling_options::stop_before_partial.
- * @return a result pair struct (of type simdutf::result containing the two
- * fields error and count) with an error code and position of the
- * INVALID_BASE64_CHARACTER error (in the input in units) if any, or the number
- * of bytes written if successful.
- */
-simdutf_warn_unused result
-base64_to_binary(const char16_t *input, size_t length, char *output,
-                 base64_options options = base64_default,
-                 last_chunk_handling_options last_chunk_options =
-                     last_chunk_handling_options::loose) noexcept;
-  #if SIMDUTF_SPAN
-simdutf_really_inline simdutf_warn_unused simdutf_constexpr23 result
-base64_to_binary(
-    std::span<const char16_t> input,
-    detail::output_span_of_byte_like auto &&binary_output,
-    base64_options options = base64_default,
-    last_chunk_handling_options last_chunk_options = loose) noexcept {
-    #if SIMDUTF_CPLUSPLUS23
-  if consteval {
-    return scalar::base64::base64_to_binary_details_impl(
-        input.data(), input.size(), binary_output.data(), options,
-        last_chunk_options);
-  } else
-    #endif
-  {
-    return base64_to_binary(input.data(), input.size(),
-                            reinterpret_cast<char *>(binary_output.data()),
-                            options, last_chunk_options);
-  }
-}
-  #endif // SIMDUTF_SPAN
-
-/**
- * Check if a character is an ignorable base64 character.
- * Checking a large input, character by character, is not computationally
- * efficient.
- *
- * @param input         the character to check
- * @param options       the base64 options to use, is base64_default by default.
- * @return true if the character is an ignorable base64 character, false
- * otherwise.
- */
-simdutf_warn_unused simdutf_really_inline simdutf_constexpr23 bool
-base64_ignorable(char input, base64_options options = base64_default) noexcept {
-  return scalar::base64::is_ignorable(input, options);
-}
-simdutf_warn_unused simdutf_really_inline simdutf_constexpr23 bool
-base64_ignorable(char16_t input,
-                 base64_options options = base64_default) noexcept {
-  return scalar::base64::is_ignorable(input, options);
-}
-
-/**
- * Check if a character is a valid base64 character.
- * Checking a large input, character by character, is not computationally
- * efficient.
- * Note that padding characters are not considered valid base64 characters in
- * this context, nor are spaces.
- *
- * @param input         the character to check
- * @param options       the base64 options to use, is base64_default by default.
- * @return true if the character is a base64 character, false otherwise.
- */
-simdutf_warn_unused simdutf_really_inline simdutf_constexpr23 bool
-base64_valid(char input, base64_options options = base64_default) noexcept {
-  return scalar::base64::is_base64(input, options);
-}
-simdutf_warn_unused simdutf_really_inline simdutf_constexpr23 bool
-base64_valid(char16_t input, base64_options options = base64_default) noexcept {
-  return scalar::base64::is_base64(input, options);
-}
-
-/**
- * Check if a character is a valid base64 character or the padding character
- * ('='). Checking a large input, character by character, is not computationally
- * efficient.
- *
- * @param input         the character to check
- * @param options       the base64 options to use, is base64_default by default.
- * @return true if the character is a base64 character, false otherwise.
- */
-simdutf_warn_unused simdutf_really_inline simdutf_constexpr23 bool
-base64_valid_or_padding(char input,
-                        base64_options options = base64_default) noexcept {
-  return scalar::base64::is_base64_or_padding(input, options);
-}
-simdutf_warn_unused simdutf_really_inline simdutf_constexpr23 bool
-base64_valid_or_padding(char16_t input,
-                        base64_options options = base64_default) noexcept {
-  return scalar::base64::is_base64_or_padding(input, options);
-}
-
-/**
- * Convert a base64 input to a binary output.
- *
- * This function follows the WHATWG forgiving-base64 format, which means that it
- * will ignore any ASCII spaces in the input. You may provide a padded input
- * (with one or two equal signs at the end) or an unpadded input (without any
- * equal signs at the end).
- *
- * See https://infra.spec.whatwg.org/#forgiving-base64-decode
- *
- * This function will fail in case of invalid input. When last_chunk_options =
- * loose, there are three possible reasons for failure: the input contains a
- * number of base64 characters that when divided by 4, leaves a single remainder
- * character (BASE64_INPUT_REMAINDER), the input contains a character that is
- * not a valid base64 character (INVALID_BASE64_CHARACTER), or the output buffer
- * is too small (OUTPUT_BUFFER_TOO_SMALL).
- *
- * When OUTPUT_BUFFER_TOO_SMALL, we return both the number of bytes written
- * and the number of units processed, see description of the parameters and
- * returned value.
- *
- * When the error is INVALID_BASE64_CHARACTER, r.count contains the index in the
- * input where the invalid character was found. When the error is
- * BASE64_INPUT_REMAINDER, then r.count contains the number of bytes decoded.
- *
- * The default option (simdutf::base64_default) expects the characters `+` and
- * `/` as part of its alphabet. The URL option (simdutf::base64_url) expects the
- * characters `-` and `_` as part of its alphabet.
- *
- * The padding (`=`) is validated if present. There may be at most two padding
- * characters at the end of the input. If there are any padding characters, the
- * total number of characters (excluding spaces but including padding
- * characters) must be divisible by four.
- *
- * The INVALID_BASE64_CHARACTER cases are considered fatal and you are expected
- * to discard the output unless the parameter decode_up_to_bad_char is set to
- * true. In that case, the function will decode up to the first invalid
- * character. Extra padding characters ('=') are considered invalid characters.
- *
- * Advanced users may want to tailor how the last chunk is handled. By default,
- * we use a loose (forgiving) approach but we also support a strict approach
- * as well as a stop_before_partial approach, as per the following proposal:
- *
- * https://tc39.es/proposal-arraybuffer-base64/spec/#sec-frombase64
- *
- * @param input         the base64 string to process, in ASCII stored as 8-bit
- * or 16-bit units
- * @param length        the length of the string in 8-bit or 16-bit units.
- * @param output        the pointer to a buffer that can hold the conversion
- * result.
- * @param outlen        the number of bytes that can be written in the output
- * buffer. Upon return, it is modified to reflect how many bytes were written.
- * @param options       the base64 options to use, can be base64_default or
- * base64_url, is base64_default by default.
- * @param last_chunk_options the last chunk handling options,
- * last_chunk_handling_options::loose by default
- * but can also be last_chunk_handling_options::strict or
- * last_chunk_handling_options::stop_before_partial.
- * @param decode_up_to_bad_char if true, the function will decode up to the
- * first invalid character. By default (false), it is assumed that the output
- * buffer is to be discarded. When there are multiple errors in the input,
- * using decode_up_to_bad_char might trigger a different error.
- * @return a result pair struct (of type simdutf::result containing the two
- * fields error and count) with an error code and position of the
- * INVALID_BASE64_CHARACTER error (in the input in units) if any, or the number
- * of units processed if successful.
- */
-simdutf_warn_unused result
-base64_to_binary_safe(const char *input, size_t length, char *output,
-                      size_t &outlen, base64_options options = base64_default,
-                      last_chunk_handling_options last_chunk_options =
-                          last_chunk_handling_options::loose,
-                      bool decode_up_to_bad_char = false) noexcept;
-// the span overload has moved to the bottom of the file
-
-simdutf_warn_unused result
-base64_to_binary_safe(const char16_t *input, size_t length, char *output,
-                      size_t &outlen, base64_options options = base64_default,
-                      last_chunk_handling_options last_chunk_options =
-                          last_chunk_handling_options::loose,
-                      bool decode_up_to_bad_char = false) noexcept;
-  // span overload moved to bottom of file
-
-  #if SIMDUTF_ATOMIC_REF
-/**
- * Convert a base64 input to a binary output with a size limit and using atomic
- * operations.
- *
- * Like `base64_to_binary_safe` but using atomic operations, this function is
- * thread-safe for concurrent memory access, allowing the output
- * buffers to be shared between threads without undefined behavior in case of
- * data races.
- *
- * This function comes with a potentially significant performance penalty, but
- * is useful when thread safety is needed during base64 decoding.
- *
- * This function is only available when simdutf is compiled with
- * C++20 support and __cpp_lib_atomic_ref >= 201806L. You may check
- * the availability of this function by checking the macro
- * SIMDUTF_ATOMIC_REF.
- *
- * This function is considered experimental. It is not tested by default
- * (see the CMake option SIMDUTF_ATOMIC_BASE64_TESTS) nor is it fuzz tested.
- * It is not documented in the public API documentation (README). It is
- * offered on a best effort basis. We rely on the community for further
- * testing and feedback.
- *
- * @param input         the base64 input to decode
- * @param length        the length of the input in bytes
- * @param output        the pointer to buffer that can hold the conversion
- * result
- * @param outlen        the number of bytes that can be written in the output
- * buffer. Upon return, it is modified to reflect how many bytes were written.
- * @param options       the base64 options to use (default, url, etc.)
- * @param last_chunk_options the last chunk handling options (loose, strict,
- * stop_before_partial)
- * @param decode_up_to_bad_char if true, the function will decode up to the
- * first invalid character. By default (false), it is assumed that the output
- * buffer is to be discarded. When there are multiple errors in the input,
- * using decode_up_to_bad_char might trigger a different error.
- * @return a result struct with an error code and count indicating error
- * position or success
- */
-simdutf_warn_unused result atomic_base64_to_binary_safe(
-    const char *input, size_t length, char *output, size_t &outlen,
-    base64_options options = base64_default,
-    last_chunk_handling_options last_chunk_options =
-        last_chunk_handling_options::loose,
-    bool decode_up_to_bad_char = false) noexcept;
-simdutf_warn_unused result atomic_base64_to_binary_safe(
-    const char16_t *input, size_t length, char *output, size_t &outlen,
-    base64_options options = base64_default,
-    last_chunk_handling_options last_chunk_options = loose,
-    bool decode_up_to_bad_char = false) noexcept;
-    #if SIMDUTF_SPAN
-/**
- * @brief span overload
- * @return a tuple of result and outlen
- */
-simdutf_really_inline simdutf_warn_unused std::tuple<result, std::size_t>
-atomic_base64_to_binary_safe(
-    const detail::input_span_of_byte_like auto &binary_input,
-    detail::output_span_of_byte_like auto &&output,
-    base64_options options = base64_default,
-    last_chunk_handling_options last_chunk_options =
-        last_chunk_handling_options::loose,
-    bool decode_up_to_bad_char = false) noexcept {
-  size_t outlen = output.size();
-  auto ret = atomic_base64_to_binary_safe(
-      reinterpret_cast<const char *>(binary_input.data()), binary_input.size(),
-      reinterpret_cast<char *>(output.data()), outlen, options,
-      last_chunk_options, decode_up_to_bad_char);
-  return {ret, outlen};
-}
-/**
- * @brief span overload
- * @return a tuple of result and outlen
- */
-simdutf_warn_unused std::tuple<result, std::size_t>
-atomic_base64_to_binary_safe(
-    std::span<const char16_t> base64_input,
-    detail::output_span_of_byte_like auto &&binary_output,
-    base64_options options = base64_default,
-    last_chunk_handling_options last_chunk_options = loose,
-    bool decode_up_to_bad_char = false) noexcept {
-  size_t outlen = binary_output.size();
-  auto ret = atomic_base64_to_binary_safe(
-      base64_input.data(), base64_input.size(),
-      reinterpret_cast<char *>(binary_output.data()), outlen, options,
-      last_chunk_options, decode_up_to_bad_char);
-  return {ret, outlen};
-}
-    #endif // SIMDUTF_SPAN
-  #endif   // SIMDUTF_ATOMIC_REF
-
-#endif // SIMDUTF_FEATURE_BASE64
 
 /**
  * An implementation of simdutf for a particular CPU architecture.
@@ -11319,7 +6169,7 @@ public:
    *
    * @return the name of the implementation, e.g. "haswell", "westmere", "arm64"
    */
-  virtual std::string name() const { return std::string(_name); }
+  virtual std::string_view name() const noexcept { return _name; }
 
   /**
    * The description of this implementation.
@@ -11330,7 +6180,7 @@ public:
    *
    * @return the name of the implementation, e.g. "haswell", "westmere", "arm64"
    */
-  virtual std::string description() const { return std::string(_description); }
+  virtual std::string_view description() const noexcept { return _description; }
 
   /**
    * The instruction sets this implementation is compiled against
@@ -11343,26 +6193,6 @@ public:
    */
   bool supported_by_runtime_system() const;
 
-#if SIMDUTF_FEATURE_DETECT_ENCODING
-  /**
-   * This function will try to detect the encoding
-   * @param input the string to identify
-   * @param length the length of the string in bytes.
-   * @return the encoding type detected
-   */
-  virtual encoding_type autodetect_encoding(const char *input,
-                                            size_t length) const noexcept;
-
-  /**
-   * This function will try to detect the possible encodings in one pass
-   * @param input the string to identify
-   * @param length the length of the string in bytes.
-   * @return the encoding type detected
-   */
-  virtual int detect_encodings(const char *input,
-                               size_t length) const noexcept = 0;
-#endif // SIMDUTF_FEATURE_DETECT_ENCODING
-
   /**
    * @private For internal implementation use
    *
@@ -11374,7 +6204,6 @@ public:
     return _required_instruction_sets;
   }
 
-#if SIMDUTF_FEATURE_UTF8 || SIMDUTF_FEATURE_DETECT_ENCODING
   /**
    * Validate the UTF-8 string.
    *
@@ -11386,9 +6215,7 @@ public:
    */
   simdutf_warn_unused virtual bool validate_utf8(const char *buf,
                                                  size_t len) const noexcept = 0;
-#endif // SIMDUTF_FEATURE_UTF8 || SIMDUTF_FEATURE_DETECT_ENCODING
 
-#if SIMDUTF_FEATURE_UTF8
   /**
    * Validate the UTF-8 string and stop on errors.
    *
@@ -11403,1473 +6230,21 @@ public:
    */
   simdutf_warn_unused virtual result
   validate_utf8_with_errors(const char *buf, size_t len) const noexcept = 0;
-#endif // SIMDUTF_FEATURE_UTF8
-
-#if SIMDUTF_FEATURE_ASCII
   /**
-   * Validate the ASCII string.
-   *
-   * Overridden by each implementation.
-   *
-   * @param buf the ASCII string to validate.
+   * Finds the pointer to the first byte of invalid utf8 while counting
+   continuation bytes and four-byte sequences.
+
+   * @param buf the UTF-8 string to validate.
    * @param len the length of the string in bytes.
-   * @return true if and only if the string is valid ASCII.
-   */
-  simdutf_warn_unused virtual bool
-  validate_ascii(const char *buf, size_t len) const noexcept = 0;
-
-  /**
-   * Validate the ASCII string and stop on error.
-   *
-   * Overridden by each implementation.
-   *
-   * @param buf the ASCII string to validate.
-   * @param len the length of the string in bytes.
-   * @return a result pair struct (of type simdutf::result containing the two
-   * fields error and count) with an error code and either position of the error
-   * (in the input in code units) if any, or the number of code units validated
-   * if successful.
-   */
-  simdutf_warn_unused virtual result
-  validate_ascii_with_errors(const char *buf, size_t len) const noexcept = 0;
-
-#endif // SIMDUTF_FEATURE_ASCII
-
-#if SIMDUTF_FEATURE_UTF16 && SIMDUTF_FEATURE_ASCII
-  /**
-   * Validate the ASCII string as a UTF-16BE sequence.
-   * An UTF-16 sequence is considered an ASCII sequence
-   * if it could be converted to an ASCII string losslessly.
-   *
-   * Overridden by each implementation.
-   *
-   * @param buf the UTF-16BE string to validate.
-   * @param len the length of the string in bytes.
-   * @return true if and only if the string is valid ASCII.
-   */
-  simdutf_warn_unused virtual bool
-  validate_utf16be_as_ascii(const char16_t *buf, size_t len) const noexcept = 0;
-
-  /**
-   * Validate the ASCII string as a UTF-16LE sequence.
-   * An UTF-16 sequence is considered an ASCII sequence
-   * if it could be converted to an ASCII string losslessly.
-   *
-   * Overridden by each implementation.
-   *
-   * @param buf the UTF-16LE string to validate.
-   * @param len the length of the string in bytes.
-   * @return true if and only if the string is valid ASCII.
-   */
-  simdutf_warn_unused virtual bool
-  validate_utf16le_as_ascii(const char16_t *buf, size_t len) const noexcept = 0;
-#endif // SIMDUTF_FEATURE_UTF16 && SIMDUTF_FEATURE_ASCII
-
-#if SIMDUTF_FEATURE_UTF16 || SIMDUTF_FEATURE_DETECT_ENCODING
-  /**
-   * Validate the UTF-16LE string.This function may be best when you expect
-   * the input to be almost always valid. Otherwise, consider using
-   * validate_utf16le_with_errors.
-   *
-   * Overridden by each implementation.
-   *
-   * This function is not BOM-aware.
-   *
-   * @param buf the UTF-16LE string to validate.
-   * @param len the length of the string in number of 2-byte code units
-   * (char16_t).
-   * @return true if and only if the string is valid UTF-16LE.
-   */
-  simdutf_warn_unused virtual bool
-  validate_utf16le(const char16_t *buf, size_t len) const noexcept = 0;
-#endif // SIMDUTF_FEATURE_UTF16 || SIMDUTF_FEATURE_DETECT_ENCODING
-
-#if SIMDUTF_FEATURE_UTF16
-  /**
-   * Validate the UTF-16BE string. This function may be best when you expect
-   * the input to be almost always valid. Otherwise, consider using
-   * validate_utf16be_with_errors.
-   *
-   * Overridden by each implementation.
-   *
-   * This function is not BOM-aware.
-   *
-   * @param buf the UTF-16BE string to validate.
-   * @param len the length of the string in number of 2-byte code units
-   * (char16_t).
-   * @return true if and only if the string is valid UTF-16BE.
-   */
-  simdutf_warn_unused virtual bool
-  validate_utf16be(const char16_t *buf, size_t len) const noexcept = 0;
-
-  /**
-   * Validate the UTF-16LE string and stop on error.  It might be faster than
-   * validate_utf16le when an error is expected to occur early.
-   *
-   * Overridden by each implementation.
-   *
-   * This function is not BOM-aware.
-   *
-   * @param buf the UTF-16LE string to validate.
-   * @param len the length of the string in number of 2-byte code units
-   * (char16_t).
-   * @return a result pair struct (of type simdutf::result containing the two
-   * fields error and count) with an error code and either position of the error
-   * (in the input in code units) if any, or the number of code units validated
-   * if successful.
-   */
-  simdutf_warn_unused virtual result
-  validate_utf16le_with_errors(const char16_t *buf,
-                               size_t len) const noexcept = 0;
-
-  /**
-   * Validate the UTF-16BE string and stop on error. It might be faster than
-   * validate_utf16be when an error is expected to occur early.
-   *
-   * Overridden by each implementation.
-   *
-   * This function is not BOM-aware.
-   *
-   * @param buf the UTF-16BE string to validate.
-   * @param len the length of the string in number of 2-byte code units
-   * (char16_t).
-   * @return a result pair struct (of type simdutf::result containing the two
-   * fields error and count) with an error code and either position of the error
-   * (in the input in code units) if any, or the number of code units validated
-   * if successful.
-   */
-  simdutf_warn_unused virtual result
-  validate_utf16be_with_errors(const char16_t *buf,
-                               size_t len) const noexcept = 0;
-  /**
-   * Copies the UTF-16LE string while replacing mismatched surrogates with the
-   * Unicode replacement character U+FFFD. We allow the input and output to be
-   * the same buffer so that the correction is done in-place.
-   *
-   * Overridden by each implementation.
-   *
-   * @param input the UTF-16LE string to correct.
-   * @param len the length of the string in number of 2-byte code units
-   * (char16_t).
-   * @param output the output buffer.
-   */
-  virtual void to_well_formed_utf16le(const char16_t *input, size_t len,
-                                      char16_t *output) const noexcept = 0;
-  /**
-   * Copies the UTF-16BE string while replacing mismatched surrogates with the
-   * Unicode replacement character U+FFFD. We allow the input and output to be
-   * the same buffer so that the correction is done in-place.
-   *
-   * Overridden by each implementation.
-   *
-   * @param input the UTF-16BE string to correct.
-   * @param len the length of the string in number of 2-byte code units
-   * (char16_t).
-   * @param output the output buffer.
-   */
-  virtual void to_well_formed_utf16be(const char16_t *input, size_t len,
-                                      char16_t *output) const noexcept = 0;
-#endif // SIMDUTF_FEATURE_UTF16
-
-#if SIMDUTF_FEATURE_UTF32 || SIMDUTF_FEATURE_DETECT_ENCODING
-  /**
-   * Validate the UTF-32 string.
-   *
-   * Overridden by each implementation.
-   *
-   * This function is not BOM-aware.
-   *
-   * @param buf the UTF-32 string to validate.
-   * @param len the length of the string in number of 4-byte code units
-   * (char32_t).
-   * @return true if and only if the string is valid UTF-32.
-   */
-  simdutf_warn_unused virtual bool
-  validate_utf32(const char32_t *buf, size_t len) const noexcept = 0;
-#endif // SIMDUTF_FEATURE_UTF32 || SIMDUTF_FEATURE_DETECT_ENCODING
-
-#if SIMDUTF_FEATURE_UTF32
-  /**
-   * Validate the UTF-32 string and stop on error.
-   *
-   * Overridden by each implementation.
-   *
-   * This function is not BOM-aware.
-   *
-   * @param buf the UTF-32 string to validate.
-   * @param len the length of the string in number of 4-byte code units
-   * (char32_t).
-   * @return a result pair struct (of type simdutf::result containing the two
-   * fields error and count) with an error code and either position of the error
-   * (in the input in code units) if any, or the number of code units validated
-   * if successful.
-   */
-  simdutf_warn_unused virtual result
-  validate_utf32_with_errors(const char32_t *buf,
-                             size_t len) const noexcept = 0;
-#endif // SIMDUTF_FEATURE_UTF32
-
-#if SIMDUTF_FEATURE_UTF8 && SIMDUTF_FEATURE_LATIN1
-  /**
-   * Convert Latin1 string into UTF-8 string.
-   *
-   * This function is suitable to work with inputs from untrusted sources.
-   *
-   * @param input         the Latin1 string to convert
-   * @param length        the length of the string in bytes
-   * @param utf8_output  the pointer to buffer that can hold conversion result
-   * @return the number of written char; 0 if conversion is not possible
-   */
-  simdutf_warn_unused virtual size_t
-  convert_latin1_to_utf8(const char *input, size_t length,
-                         char *utf8_output) const noexcept = 0;
-#endif // SIMDUTF_FEATURE_UTF8 && SIMDUTF_FEATURE_LATIN1
-
-#if SIMDUTF_FEATURE_UTF16 && SIMDUTF_FEATURE_LATIN1
-  /**
-   * Convert possibly Latin1 string into UTF-16LE string.
-   *
-   * This function is suitable to work with inputs from untrusted sources.
-   *
-   * @param input         the Latin1  string to convert
-   * @param length        the length of the string in bytes
-   * @param utf16_buffer  the pointer to buffer that can hold conversion result
-   * @return the number of written char16_t; 0 if conversion is not possible
-   */
-  simdutf_warn_unused virtual size_t
-  convert_latin1_to_utf16le(const char *input, size_t length,
-                            char16_t *utf16_output) const noexcept = 0;
-
-  /**
-   * Convert Latin1 string into UTF-16BE string.
-   *
-   * This function is suitable to work with inputs from untrusted sources.
-   *
-   * @param input         the Latin1 string to convert
-   * @param length        the length of the string in bytes
-   * @param utf16_buffer  the pointer to buffer that can hold conversion result
-   * @return the number of written char16_t; 0 if conversion is not possible
-   */
-  simdutf_warn_unused virtual size_t
-  convert_latin1_to_utf16be(const char *input, size_t length,
-                            char16_t *utf16_output) const noexcept = 0;
-#endif // SIMDUTF_FEATURE_UTF16 && SIMDUTF_FEATURE_LATIN1
-
-#if SIMDUTF_FEATURE_UTF32 && SIMDUTF_FEATURE_LATIN1
-  /**
-   * Convert Latin1 string into UTF-32 string.
-   *
-   * This function is suitable to work with inputs from untrusted sources.
-   *
-   * @param input         the Latin1 string to convert
-   * @param length        the length of the string in bytes
-   * @param utf32_buffer  the pointer to buffer that can hold conversion result
-   * @return the number of written char32_t; 0 if conversion is not possible
-   */
-  simdutf_warn_unused virtual size_t
-  convert_latin1_to_utf32(const char *input, size_t length,
-                          char32_t *utf32_buffer) const noexcept = 0;
-#endif // SIMDUTF_FEATURE_UTF32 && SIMDUTF_FEATURE_LATIN1
-
-#if SIMDUTF_FEATURE_UTF8 && SIMDUTF_FEATURE_LATIN1
-  /**
-   * Convert possibly broken UTF-8 string into latin1 string.
-   *
-   * During the conversion also validation of the input string is done.
-   * This function is suitable to work with inputs from untrusted sources.
-   *
-   * @param input         the UTF-8 string to convert
-   * @param length        the length of the string in bytes
-   * @param latin1_output  the pointer to buffer that can hold conversion result
-   * @return the number of written char; 0 if the input was not valid UTF-8
-   * string or if it cannot be represented as Latin1
-   */
-  simdutf_warn_unused virtual size_t
-  convert_utf8_to_latin1(const char *input, size_t length,
-                         char *latin1_output) const noexcept = 0;
-
-  /**
-   * Convert possibly broken UTF-8 string into latin1 string with errors.
-   * If the string cannot be represented as Latin1, an error
-   * code is returned.
-   *
-   * During the conversion also validation of the input string is done.
-   * This function is suitable to work with inputs from untrusted sources.
-   *
-   * @param input         the UTF-8 string to convert
-   * @param length        the length of the string in bytes
-   * @param latin1_output  the pointer to buffer that can hold conversion result
-   * @return a result pair struct (of type simdutf::result containing the two
-   * fields error and count) with an error code and either position of the error
-   * (in the input in code units) if any, or the number of code units validated
-   * if successful.
-   */
-  simdutf_warn_unused virtual result
-  convert_utf8_to_latin1_with_errors(const char *input, size_t length,
-                                     char *latin1_output) const noexcept = 0;
-
-  /**
-   * Convert valid UTF-8 string into latin1 string.
-   *
-   * This function assumes that the input string is valid UTF-8 and that it can
-   * be represented as Latin1. If you violate this assumption, the result is
-   * implementation defined and may include system-dependent behavior such as
-   * crashes.
-   *
-   * This function is for expert users only and not part of our public API. Use
-   * convert_utf8_to_latin1 instead.
-   *
-   * This function is not BOM-aware.
-   *
-   * @param input         the UTF-8 string to convert
-   * @param length        the length of the string in bytes
-   * @param latin1_output  the pointer to buffer that can hold conversion result
-   * @return the number of written char; 0 if the input was not valid UTF-8
-   * string
-   */
-  simdutf_warn_unused virtual size_t
-  convert_valid_utf8_to_latin1(const char *input, size_t length,
-                               char *latin1_output) const noexcept = 0;
-#endif // SIMDUTF_FEATURE_UTF8 && SIMDUTF_FEATURE_LATIN1
-
-#if SIMDUTF_FEATURE_UTF8 && SIMDUTF_FEATURE_UTF16
-  /**
-   * Convert possibly broken UTF-8 string into UTF-16LE string.
-   *
-   * During the conversion also validation of the input string is done.
-   * This function is suitable to work with inputs from untrusted sources.
-   *
-   * @param input         the UTF-8 string to convert
-   * @param length        the length of the string in bytes
-   * @param utf16_buffer  the pointer to buffer that can hold conversion result
-   * @return the number of written char16_t; 0 if the input was not valid UTF-8
-   * string
-   */
-  simdutf_warn_unused virtual size_t
-  convert_utf8_to_utf16le(const char *input, size_t length,
-                          char16_t *utf16_output) const noexcept = 0;
-
-  /**
-   * Convert possibly broken UTF-8 string into UTF-16BE string.
-   *
-   * During the conversion also validation of the input string is done.
-   * This function is suitable to work with inputs from untrusted sources.
-   *
-   * @param input         the UTF-8 string to convert
-   * @param length        the length of the string in bytes
-   * @param utf16_buffer  the pointer to buffer that can hold conversion result
-   * @return the number of written char16_t; 0 if the input was not valid UTF-8
-   * string
-   */
-  simdutf_warn_unused virtual size_t
-  convert_utf8_to_utf16be(const char *input, size_t length,
-                          char16_t *utf16_output) const noexcept = 0;
-
-  /**
-   * Convert possibly broken UTF-8 string into UTF-16LE string and stop on
-   * error.
-   *
-   * During the conversion also validation of the input string is done.
-   * This function is suitable to work with inputs from untrusted sources.
-   *
-   * @param input         the UTF-8 string to convert
-   * @param length        the length of the string in bytes
-   * @param utf16_buffer  the pointer to buffer that can hold conversion result
-   * @return a result pair struct (of type simdutf::result containing the two
-   * fields error and count) with an error code and either position of the error
-   * (in the input in code units) if any, or the number of code units validated
-   * if successful.
-   */
-  simdutf_warn_unused virtual result convert_utf8_to_utf16le_with_errors(
-      const char *input, size_t length,
-      char16_t *utf16_output) const noexcept = 0;
-
-  /**
-   * Convert possibly broken UTF-8 string into UTF-16BE string and stop on
-   * error.
-   *
-   * During the conversion also validation of the input string is done.
-   * This function is suitable to work with inputs from untrusted sources.
-   *
-   * @param input         the UTF-8 string to convert
-   * @param length        the length of the string in bytes
-   * @param utf16_buffer  the pointer to buffer that can hold conversion result
-   * @return a result pair struct (of type simdutf::result containing the two
-   * fields error and count) with an error code and either position of the error
-   * (in the input in code units) if any, or the number of code units validated
-   * if successful.
-   */
-  simdutf_warn_unused virtual result convert_utf8_to_utf16be_with_errors(
-      const char *input, size_t length,
-      char16_t *utf16_output) const noexcept = 0;
-  /**
-   * Compute the number of bytes that this UTF-16LE string would require in
-   * UTF-8 format even when the UTF-16LE content contains mismatched
-   * surrogates that have to be replaced by the replacement character (0xFFFD).
-   *
-   * @param input         the UTF-16LE string to convert
-   * @param length        the length of the string in 2-byte code units
-   * (char16_t)
-   * @return a result pair struct (of type simdutf::result containing the two
-   * fields error and count) where the count is the number of bytes required to
-   * encode the UTF-16LE string as UTF-8, and the error code is either SUCCESS
-   * or SURROGATE. The count is correct regardless of the error field.
-   * When SURROGATE is returned, it does not indicate an error in the case of
-   * this function: it indicates that at least one surrogate has been
-   * encountered: the surrogates may be matched or not (thus this function does
-   * not validate). If the returned error code is SUCCESS, then the input
-   * contains no surrogate, is in the Basic Multilingual Plane, and is
-   * necessarily valid.
-   */
-  virtual simdutf_warn_unused result utf8_length_from_utf16le_with_replacement(
-      const char16_t *input, size_t length) const noexcept = 0;
-
-  /**
-   * Compute the number of bytes that this UTF-16BE string would require in
-   * UTF-8 format even when the UTF-16BE content contains mismatched
-   * surrogates that have to be replaced by the replacement character (0xFFFD).
-   *
-   * @param input         the UTF-16BE string to convert
-   * @param length        the length of the string in 2-byte code units
-   * (char16_t)
-   * @return a result pair struct (of type simdutf::result containing the two
-   * fields error and count) where the count is the number of bytes required to
-   * encode the UTF-16BE string as UTF-8, and the error code is either SUCCESS
-   * or SURROGATE. The count is correct regardless of the error field.
-   * When SURROGATE is returned, it does not indicate an error in the case of
-   * this function: it indicates that at least one surrogate has been
-   * encountered: the surrogates may be matched or not (thus this function does
-   * not validate). If the returned error code is SUCCESS, then the input
-   * contains no surrogate, is in the Basic Multilingual Plane, and is
-   * necessarily valid.
-   */
-  virtual simdutf_warn_unused result utf8_length_from_utf16be_with_replacement(
-      const char16_t *input, size_t length) const noexcept = 0;
-
-#endif // SIMDUTF_FEATURE_UTF8 && SIMDUTF_FEATURE_UTF16
-
-#if SIMDUTF_FEATURE_UTF8 && SIMDUTF_FEATURE_UTF32
-  /**
-   * Convert possibly broken UTF-8 string into UTF-32 string.
-   *
-   * During the conversion also validation of the input string is done.
-   * This function is suitable to work with inputs from untrusted sources.
-   *
-   * @param input         the UTF-8 string to convert
-   * @param length        the length of the string in bytes
-   * @param utf32_buffer  the pointer to buffer that can hold conversion result
-   * @return the number of written char16_t; 0 if the input was not valid UTF-8
-   * string
-   */
-  simdutf_warn_unused virtual size_t
-  convert_utf8_to_utf32(const char *input, size_t length,
-                        char32_t *utf32_output) const noexcept = 0;
-
-  /**
-   * Convert possibly broken UTF-8 string into UTF-32 string and stop on error.
-   *
-   * During the conversion also validation of the input string is done.
-   * This function is suitable to work with inputs from untrusted sources.
-   *
-   * @param input         the UTF-8 string to convert
-   * @param length        the length of the string in bytes
-   * @param utf32_buffer  the pointer to buffer that can hold conversion result
-   * @return a result pair struct (of type simdutf::result containing the two
-   * fields error and count) with an error code and either position of the error
-   * (in the input in code units) if any, or the number of char32_t written if
-   * successful.
-   */
-  simdutf_warn_unused virtual result
-  convert_utf8_to_utf32_with_errors(const char *input, size_t length,
-                                    char32_t *utf32_output) const noexcept = 0;
-#endif // SIMDUTF_FEATURE_UTF8 && SIMDUTF_FEATURE_UTF32
-
-#if SIMDUTF_FEATURE_UTF8 && SIMDUTF_FEATURE_UTF16
-  /**
-   * Convert valid UTF-8 string into UTF-16LE string.
-   *
-   * This function assumes that the input string is valid UTF-8.
-   *
-   * @param input         the UTF-8 string to convert
-   * @param length        the length of the string in bytes
-   * @param utf16_buffer  the pointer to buffer that can hold conversion result
-   * @return the number of written char16_t
-   */
-  simdutf_warn_unused virtual size_t
-  convert_valid_utf8_to_utf16le(const char *input, size_t length,
-                                char16_t *utf16_buffer) const noexcept = 0;
-
-  /**
-   * Convert valid UTF-8 string into UTF-16BE string.
-   *
-   * This function assumes that the input string is valid UTF-8.
-   *
-   * @param input         the UTF-8 string to convert
-   * @param length        the length of the string in bytes
-   * @param utf16_buffer  the pointer to buffer that can hold conversion result
-   * @return the number of written char16_t
-   */
-  simdutf_warn_unused virtual size_t
-  convert_valid_utf8_to_utf16be(const char *input, size_t length,
-                                char16_t *utf16_buffer) const noexcept = 0;
-#endif // SIMDUTF_FEATURE_UTF8 && SIMDUTF_FEATURE_UTF16
-
-#if SIMDUTF_FEATURE_UTF8 && SIMDUTF_FEATURE_UTF32
-  /**
-   * Convert valid UTF-8 string into UTF-32 string.
-   *
-   * This function assumes that the input string is valid UTF-8.
-   *
-   * @param input         the UTF-8 string to convert
-   * @param length        the length of the string in bytes
-   * @param utf16_buffer  the pointer to buffer that can hold conversion result
-   * @return the number of written char32_t
-   */
-  simdutf_warn_unused virtual size_t
-  convert_valid_utf8_to_utf32(const char *input, size_t length,
-                              char32_t *utf32_buffer) const noexcept = 0;
-#endif // SIMDUTF_FEATURE_UTF8 && SIMDUTF_FEATURE_UTF32
-
-#if SIMDUTF_FEATURE_UTF8 && SIMDUTF_FEATURE_UTF16
-  /**
-   * Compute the number of 2-byte code units that this UTF-8 string would
-   * require in UTF-16LE format.
-   *
-   * This function does not validate the input. It is acceptable to pass invalid
-   * UTF-8 strings but in such cases the result is implementation defined.
-   *
-   * @param input         the UTF-8 string to process
-   * @param length        the length of the string in bytes
-   * @return the number of char16_t code units required to encode the UTF-8
-   * string as UTF-16LE
-   */
-  simdutf_warn_unused virtual size_t
-  utf16_length_from_utf8(const char *input, size_t length) const noexcept = 0;
-#endif // SIMDUTF_FEATURE_UTF8 && SIMDUTF_FEATURE_UTF16
-
-#if SIMDUTF_FEATURE_UTF8 && SIMDUTF_FEATURE_UTF32
-  /**
-   * Compute the number of 4-byte code units that this UTF-8 string would
-   * require in UTF-32 format.
-   *
-   * This function is equivalent to count_utf8. It is acceptable to pass invalid
-   * UTF-8 strings but in such cases the result is implementation defined.
-   *
-   * This function does not validate the input.
-   *
-   * @param input         the UTF-8 string to process
-   * @param length        the length of the string in bytes
-   * @return the number of char32_t code units required to encode the UTF-8
-   * string as UTF-32
-   */
-  simdutf_warn_unused virtual size_t
-  utf32_length_from_utf8(const char *input, size_t length) const noexcept = 0;
-#endif // SIMDUTF_FEATURE_UTF8 && SIMDUTF_FEATURE_UTF32
-
-#if SIMDUTF_FEATURE_UTF16 && SIMDUTF_FEATURE_LATIN1
-  /**
-   * Convert possibly broken UTF-16LE string into Latin1 string.
-   *
-   * During the conversion also validation of the input string is done.
-   * This function is suitable to work with inputs from untrusted sources.
-   *
-   * This function is not BOM-aware.
-   *
-   * @param input         the UTF-16LE string to convert
-   * @param length        the length of the string in 2-byte code units
-   * (char16_t)
-   * @param latin1_buffer   the pointer to buffer that can hold conversion
-   * result
-   * @return number of written code units; 0 if input is not a valid UTF-16LE
-   * string or if it cannot be represented as Latin1
-   */
-  simdutf_warn_unused virtual size_t
-  convert_utf16le_to_latin1(const char16_t *input, size_t length,
-                            char *latin1_buffer) const noexcept = 0;
-
-  /**
-   * Convert possibly broken UTF-16BE string into Latin1 string.
-   *
-   * During the conversion also validation of the input string is done.
-   * This function is suitable to work with inputs from untrusted sources.
-   *
-   * This function is not BOM-aware.
-   *
-   * @param input         the UTF-16BE string to convert
-   * @param length        the length of the string in 2-byte code units
-   * (char16_t)
-   * @param latin1_buffer   the pointer to buffer that can hold conversion
-   * result
-   * @return number of written code units; 0 if input is not a valid UTF-16BE
-   * string or if it cannot be represented as Latin1
-   */
-  simdutf_warn_unused virtual size_t
-  convert_utf16be_to_latin1(const char16_t *input, size_t length,
-                            char *latin1_buffer) const noexcept = 0;
-
-  /**
-   * Convert possibly broken UTF-16LE string into Latin1 string.
-   * If the string cannot be represented as Latin1, an error
-   * is returned.
-   *
-   * During the conversion also validation of the input string is done.
-   * This function is suitable to work with inputs from untrusted sources.
-   * This function is not BOM-aware.
-   *
-   * @param input         the UTF-16LE string to convert
-   * @param length        the length of the string in 2-byte code units
-   * (char16_t)
-   * @param latin1_buffer   the pointer to buffer that can hold conversion
-   * result
-   * @return a result pair struct (of type simdutf::result containing the two
-   * fields error and count) with an error code and either position of the error
-   * (in the input in code units) if any, or the number of char written if
-   * successful.
-   */
-  simdutf_warn_unused virtual result
-  convert_utf16le_to_latin1_with_errors(const char16_t *input, size_t length,
-                                        char *latin1_buffer) const noexcept = 0;
-
-  /**
-   * Convert possibly broken UTF-16BE string into Latin1 string.
-   * If the string cannot be represented as Latin1, an error
-   * is returned.
-   *
-   * During the conversion also validation of the input string is done.
-   * This function is suitable to work with inputs from untrusted sources.
-   * This function is not BOM-aware.
-   *
-   * @param input         the UTF-16BE string to convert
-   * @param length        the length of the string in 2-byte code units
-   * (char16_t)
-   * @param latin1_buffer   the pointer to buffer that can hold conversion
-   * result
-   * @return a result pair struct (of type simdutf::result containing the two
-   * fields error and count) with an error code and either position of the error
-   * (in the input in code units) if any, or the number of char written if
-   * successful.
-   */
-  simdutf_warn_unused virtual result
-  convert_utf16be_to_latin1_with_errors(const char16_t *input, size_t length,
-                                        char *latin1_buffer) const noexcept = 0;
-
-  /**
-   * Convert valid UTF-16LE string into Latin1 string.
-   *
-   * This function assumes that the input string is valid UTF-L16LE and that it
-   * can be represented as Latin1. If you violate this assumption, the result is
-   * implementation defined and may include system-dependent behavior such as
-   * crashes.
-   *
-   * This function is for expert users only and not part of our public API. Use
-   * convert_utf16le_to_latin1 instead.
-   *
-   * This function is not BOM-aware.
-   *
-   * @param input         the UTF-16LE string to convert
-   * @param length        the length of the string in 2-byte code units
-   * (char16_t)
-   * @param latin1_buffer   the pointer to buffer that can hold conversion
-   * result
-   * @return number of written code units; 0 if conversion is not possible
-   */
-  simdutf_warn_unused virtual size_t
-  convert_valid_utf16le_to_latin1(const char16_t *input, size_t length,
-                                  char *latin1_buffer) const noexcept = 0;
-
-  /**
-   * Convert valid UTF-16BE string into Latin1 string.
-   *
-   * This function assumes that the input string is valid UTF16-BE and that it
-   * can be represented as Latin1. If you violate this assumption, the result is
-   * implementation defined and may include system-dependent behavior such as
-   * crashes.
-   *
-   * This function is for expert users only and not part of our public API. Use
-   * convert_utf16be_to_latin1 instead.
-   *
-   * This function is not BOM-aware.
-   *
-   * @param input         the UTF-16BE string to convert
-   * @param length        the length of the string in 2-byte code units
-   * (char16_t)
-   * @param latin1_buffer   the pointer to buffer that can hold conversion
-   * result
-   * @return number of written code units; 0 if conversion is not possible
-   */
-  simdutf_warn_unused virtual size_t
-  convert_valid_utf16be_to_latin1(const char16_t *input, size_t length,
-                                  char *latin1_buffer) const noexcept = 0;
-#endif // SIMDUTF_FEATURE_UTF16 && SIMDUTF_FEATURE_LATIN1
-
-#if SIMDUTF_FEATURE_UTF8 && SIMDUTF_FEATURE_UTF16
-  /**
-   * Convert possibly broken UTF-16LE string into UTF-8 string.
-   *
-   * During the conversion also validation of the input string is done.
-   * This function is suitable to work with inputs from untrusted sources.
-   *
-   * This function is not BOM-aware.
-   *
-   * @param input         the UTF-16LE string to convert
-   * @param length        the length of the string in 2-byte code units
-   * (char16_t)
-   * @param utf8_buffer   the pointer to buffer that can hold conversion result
-   * @return number of written code units; 0 if input is not a valid UTF-16LE
-   * string
-   */
-  simdutf_warn_unused virtual size_t
-  convert_utf16le_to_utf8(const char16_t *input, size_t length,
-                          char *utf8_buffer) const noexcept = 0;
-
-  /**
-   * Convert possibly broken UTF-16BE string into UTF-8 string.
-   *
-   * During the conversion also validation of the input string is done.
-   * This function is suitable to work with inputs from untrusted sources.
-   *
-   * This function is not BOM-aware.
-   *
-   * @param input         the UTF-16BE string to convert
-   * @param length        the length of the string in 2-byte code units
-   * (char16_t)
-   * @param utf8_buffer   the pointer to buffer that can hold conversion result
-   * @return number of written code units; 0 if input is not a valid UTF-16BE
-   * string
-   */
-  simdutf_warn_unused virtual size_t
-  convert_utf16be_to_utf8(const char16_t *input, size_t length,
-                          char *utf8_buffer) const noexcept = 0;
-
-  /**
-   * Convert possibly broken UTF-16LE string into UTF-8 string and stop on
-   * error.
-   *
-   * During the conversion also validation of the input string is done.
-   * This function is suitable to work with inputs from untrusted sources.
-   *
-   * This function is not BOM-aware.
-   *
-   * @param input         the UTF-16LE string to convert
-   * @param length        the length of the string in 2-byte code units
-   * (char16_t)
-   * @param utf8_buffer   the pointer to buffer that can hold conversion result
-   * @return a result pair struct (of type simdutf::result containing the two
-   * fields error and count) with an error code and either position of the error
-   * (in the input in code units) if any, or the number of char written if
-   * successful.
-   */
-  simdutf_warn_unused virtual result
-  convert_utf16le_to_utf8_with_errors(const char16_t *input, size_t length,
-                                      char *utf8_buffer) const noexcept = 0;
-
-  /**
-   * Convert possibly broken UTF-16BE string into UTF-8 string and stop on
-   * error.
-   *
-   * During the conversion also validation of the input string is done.
-   * This function is suitable to work with inputs from untrusted sources.
-   *
-   * This function is not BOM-aware.
-   *
-   * @param input         the UTF-16BE string to convert
-   * @param length        the length of the string in 2-byte code units
-   * (char16_t)
-   * @param utf8_buffer   the pointer to buffer that can hold conversion result
-   * @return a result pair struct (of type simdutf::result containing the two
-   * fields error and count) with an error code and either position of the error
-   * (in the input in code units) if any, or the number of char written if
-   * successful.
-   */
-  simdutf_warn_unused virtual result
-  convert_utf16be_to_utf8_with_errors(const char16_t *input, size_t length,
-                                      char *utf8_buffer) const noexcept = 0;
-
-  /**
-   * Convert valid UTF-16LE string into UTF-8 string.
-   *
-   * This function assumes that the input string is valid UTF-16LE.
-   *
-   * This function is not BOM-aware.
-   *
-   * @param input         the UTF-16LE string to convert
-   * @param length        the length of the string in 2-byte code units
-   * (char16_t)
-   * @param utf8_buffer   the pointer to a buffer that can hold the conversion
-   * result
-   * @return number of written code units; 0 if conversion is not possible
-   */
-  simdutf_warn_unused virtual size_t
-  convert_valid_utf16le_to_utf8(const char16_t *input, size_t length,
-                                char *utf8_buffer) const noexcept = 0;
-
-  /**
-   * Convert valid UTF-16BE string into UTF-8 string.
-   *
-   * This function assumes that the input string is valid UTF-16BE.
-   *
-   * This function is not BOM-aware.
-   *
-   * @param input         the UTF-16BE string to convert
-   * @param length        the length of the string in 2-byte code units
-   * (char16_t)
-   * @param utf8_buffer   the pointer to a buffer that can hold the conversion
-   * result
-   * @return number of written code units; 0 if conversion is not possible
-   */
-  simdutf_warn_unused virtual size_t
-  convert_valid_utf16be_to_utf8(const char16_t *input, size_t length,
-                                char *utf8_buffer) const noexcept = 0;
-#endif // SIMDUTF_FEATURE_UTF8 && SIMDUTF_FEATURE_UTF16
-
-#if SIMDUTF_FEATURE_UTF16 && SIMDUTF_FEATURE_UTF32
-  /**
-   * Convert possibly broken UTF-16LE string into UTF-32 string.
-   *
-   * During the conversion also validation of the input string is done.
-   * This function is suitable to work with inputs from untrusted sources.
-   *
-   * This function is not BOM-aware.
-   *
-   * @param input         the UTF-16LE string to convert
-   * @param length        the length of the string in 2-byte code units
-   * (char16_t)
-   * @param utf32_buffer   the pointer to buffer that can hold conversion result
-   * @return number of written code units; 0 if input is not a valid UTF-16LE
-   * string
-   */
-  simdutf_warn_unused virtual size_t
-  convert_utf16le_to_utf32(const char16_t *input, size_t length,
-                           char32_t *utf32_buffer) const noexcept = 0;
-
-  /**
-   * Convert possibly broken UTF-16BE string into UTF-32 string.
-   *
-   * During the conversion also validation of the input string is done.
-   * This function is suitable to work with inputs from untrusted sources.
-   *
-   * This function is not BOM-aware.
-   *
-   * @param input         the UTF-16BE string to convert
-   * @param length        the length of the string in 2-byte code units
-   * (char16_t)
-   * @param utf32_buffer   the pointer to buffer that can hold conversion result
-   * @return number of written code units; 0 if input is not a valid UTF-16BE
-   * string
-   */
-  simdutf_warn_unused virtual size_t
-  convert_utf16be_to_utf32(const char16_t *input, size_t length,
-                           char32_t *utf32_buffer) const noexcept = 0;
-
-  /**
-   * Convert possibly broken UTF-16LE string into UTF-32 string and stop on
-   * error.
-   *
-   * During the conversion also validation of the input string is done.
-   * This function is suitable to work with inputs from untrusted sources.
-   *
-   * This function is not BOM-aware.
-   *
-   * @param input         the UTF-16LE string to convert
-   * @param length        the length of the string in 2-byte code units
-   * (char16_t)
-   * @param utf32_buffer   the pointer to buffer that can hold conversion result
-   * @return a result pair struct (of type simdutf::result containing the two
-   * fields error and count) with an error code and either position of the error
-   * (in the input in code units) if any, or the number of char32_t written if
-   * successful.
-   */
-  simdutf_warn_unused virtual result convert_utf16le_to_utf32_with_errors(
-      const char16_t *input, size_t length,
-      char32_t *utf32_buffer) const noexcept = 0;
-
-  /**
-   * Convert possibly broken UTF-16BE string into UTF-32 string and stop on
-   * error.
-   *
-   * During the conversion also validation of the input string is done.
-   * This function is suitable to work with inputs from untrusted sources.
-   *
-   * This function is not BOM-aware.
-   *
-   * @param input         the UTF-16BE string to convert
-   * @param length        the length of the string in 2-byte code units
-   * (char16_t)
-   * @param utf32_buffer   the pointer to buffer that can hold conversion result
-   * @return a result pair struct (of type simdutf::result containing the two
-   * fields error and count) with an error code and either position of the error
-   * (in the input in code units) if any, or the number of char32_t written if
-   * successful.
-   */
-  simdutf_warn_unused virtual result convert_utf16be_to_utf32_with_errors(
-      const char16_t *input, size_t length,
-      char32_t *utf32_buffer) const noexcept = 0;
-
-  /**
-   * Convert valid UTF-16LE string into UTF-32 string.
-   *
-   * This function assumes that the input string is valid UTF-16LE.
-   *
-   * This function is not BOM-aware.
-   *
-   * @param input         the UTF-16LE string to convert
-   * @param length        the length of the string in 2-byte code units
-   * (char16_t)
-   * @param utf32_buffer   the pointer to a buffer that can hold the conversion
-   * result
-   * @return number of written code units; 0 if conversion is not possible
-   */
-  simdutf_warn_unused virtual size_t
-  convert_valid_utf16le_to_utf32(const char16_t *input, size_t length,
-                                 char32_t *utf32_buffer) const noexcept = 0;
-
-  /**
-   * Convert valid UTF-16LE string into UTF-32BE string.
-   *
-   * This function assumes that the input string is valid UTF-16BE.
-   *
-   * This function is not BOM-aware.
-   *
-   * @param input         the UTF-16BE string to convert
-   * @param length        the length of the string in 2-byte code units
-   * (char16_t)
-   * @param utf32_buffer   the pointer to a buffer that can hold the conversion
-   * result
-   * @return number of written code units; 0 if conversion is not possible
-   */
-  simdutf_warn_unused virtual size_t
-  convert_valid_utf16be_to_utf32(const char16_t *input, size_t length,
-                                 char32_t *utf32_buffer) const noexcept = 0;
-#endif // SIMDUTF_FEATURE_UTF16 && SIMDUTF_FEATURE_UTF32
-
-#if SIMDUTF_FEATURE_UTF8 && SIMDUTF_FEATURE_UTF16
-  /**
-   * Compute the number of bytes that this UTF-16LE string would require in
-   * UTF-8 format.
-   *
-   * This function does not validate the input. It is acceptable to pass invalid
-   * UTF-16 strings but in such cases the result is implementation defined.
-   *
-   * This function is not BOM-aware.
-   *
-   * @param input         the UTF-16LE string to convert
-   * @param length        the length of the string in 2-byte code units
-   * (char16_t)
-   * @return the number of bytes required to encode the UTF-16LE string as UTF-8
-   */
-  simdutf_warn_unused virtual size_t
-  utf8_length_from_utf16le(const char16_t *input,
-                           size_t length) const noexcept = 0;
-
-  /**
-   * Compute the number of bytes that this UTF-16BE string would require in
-   * UTF-8 format.
-   *
-   * This function does not validate the input. It is acceptable to pass invalid
-   * UTF-16 strings but in such cases the result is implementation defined.
-   *
-   * This function is not BOM-aware.
-   *
-   * @param input         the UTF-16BE string to convert
-   * @param length        the length of the string in 2-byte code units
-   * (char16_t)
-   * @return the number of bytes required to encode the UTF-16BE string as UTF-8
-   */
-  simdutf_warn_unused virtual size_t
-  utf8_length_from_utf16be(const char16_t *input,
-                           size_t length) const noexcept = 0;
-#endif // SIMDUTF_FEATURE_UTF8 && SIMDUTF_FEATURE_UTF16
-
-#if SIMDUTF_FEATURE_UTF32 && SIMDUTF_FEATURE_LATIN1
-  /**
-   * Convert possibly broken UTF-32 string into Latin1 string.
-   *
-   * During the conversion also validation of the input string is done.
-   * This function is suitable to work with inputs from untrusted sources.
-   *
-   * This function is not BOM-aware.
-   *
-   * @param input         the UTF-32 string to convert
-   * @param length        the length of the string in 4-byte code units
-   * (char32_t)
-   * @param latin1_buffer   the pointer to buffer that can hold conversion
-   * result
-   * @return number of written code units; 0 if input is not a valid UTF-32
-   * string
-   */
-  simdutf_warn_unused virtual size_t
-  convert_utf32_to_latin1(const char32_t *input, size_t length,
-                          char *latin1_buffer) const noexcept = 0;
-#endif // SIMDUTF_FEATURE_UTF32 && SIMDUTF_FEATURE_LATIN1
-
-#if SIMDUTF_FEATURE_UTF32 && SIMDUTF_FEATURE_LATIN1
-  /**
-   * Convert possibly broken UTF-32 string into Latin1 string and stop on error.
-   * If the string cannot be represented as Latin1, an error is returned.
-   *
-   * During the conversion also validation of the input string is done.
-   * This function is suitable to work with inputs from untrusted sources.
-   *
-   * This function is not BOM-aware.
-   *
-   * @param input         the UTF-32 string to convert
-   * @param length        the length of the string in 4-byte code units
-   * (char32_t)
-   * @param latin1_buffer   the pointer to buffer that can hold conversion
-   * result
-   * @return a result pair struct (of type simdutf::result containing the two
-   * fields error and count) with an error code and either position of the error
-   * (in the input in code units) if any, or the number of char written if
-   * successful.
-   */
-  simdutf_warn_unused virtual result
-  convert_utf32_to_latin1_with_errors(const char32_t *input, size_t length,
-                                      char *latin1_buffer) const noexcept = 0;
-
-  /**
-   * Convert valid UTF-32 string into Latin1 string.
-   *
-   * This function assumes that the input string is valid UTF-32 and can be
-   * represented as Latin1. If you violate this assumption, the result is
-   * implementation defined and may include system-dependent behavior such as
-   * crashes.
-   *
-   * This function is for expert users only and not part of our public API. Use
-   * convert_utf32_to_latin1 instead.
-   *
-   * This function is not BOM-aware.
-   *
-   * @param input         the UTF-32 string to convert
-   * @param length        the length of the string in 4-byte code units
-   * (char32_t)
-   * @param latin1_buffer   the pointer to a buffer that can hold the conversion
-   * result
-   * @return number of written code units; 0 if conversion is not possible
-   */
-  simdutf_warn_unused virtual size_t
-  convert_valid_utf32_to_latin1(const char32_t *input, size_t length,
-                                char *latin1_buffer) const noexcept = 0;
-#endif // SIMDUTF_FEATURE_UTF32 && SIMDUTF_FEATURE_LATIN1
-
-#if SIMDUTF_FEATURE_UTF8 && SIMDUTF_FEATURE_UTF32
-  /**
-   * Convert possibly broken UTF-32 string into UTF-8 string.
-   *
-   * During the conversion also validation of the input string is done.
-   * This function is suitable to work with inputs from untrusted sources.
-   *
-   * This function is not BOM-aware.
-   *
-   * @param input         the UTF-32 string to convert
-   * @param length        the length of the string in 4-byte code units
-   * (char32_t)
-   * @param utf8_buffer   the pointer to buffer that can hold conversion result
-   * @return number of written code units; 0 if input is not a valid UTF-32
-   * string
-   */
-  simdutf_warn_unused virtual size_t
-  convert_utf32_to_utf8(const char32_t *input, size_t length,
-                        char *utf8_buffer) const noexcept = 0;
-
-  /**
-   * Convert possibly broken UTF-32 string into UTF-8 string and stop on error.
-   *
-   * During the conversion also validation of the input string is done.
-   * This function is suitable to work with inputs from untrusted sources.
-   *
-   * This function is not BOM-aware.
-   *
-   * @param input         the UTF-32 string to convert
-   * @param length        the length of the string in 4-byte code units
-   * (char32_t)
-   * @param utf8_buffer   the pointer to buffer that can hold conversion result
-   * @return a result pair struct (of type simdutf::result containing the two
-   * fields error and count) with an error code and either position of the error
-   * (in the input in code units) if any, or the number of char written if
-   * successful.
-   */
-  simdutf_warn_unused virtual result
-  convert_utf32_to_utf8_with_errors(const char32_t *input, size_t length,
-                                    char *utf8_buffer) const noexcept = 0;
-
-  /**
-   * Convert valid UTF-32 string into UTF-8 string.
-   *
-   * This function assumes that the input string is valid UTF-32.
-   *
-   * This function is not BOM-aware.
-   *
-   * @param input         the UTF-32 string to convert
-   * @param length        the length of the string in 4-byte code units
-   * (char32_t)
-   * @param utf8_buffer   the pointer to a buffer that can hold the conversion
-   * result
-   * @return number of written code units; 0 if conversion is not possible
-   */
-  simdutf_warn_unused virtual size_t
-  convert_valid_utf32_to_utf8(const char32_t *input, size_t length,
-                              char *utf8_buffer) const noexcept = 0;
-#endif // SIMDUTF_FEATURE_UTF8 && SIMDUTF_FEATURE_UTF32
-
-#if SIMDUTF_FEATURE_UTF16 && SIMDUTF_FEATURE_LATIN1
-  /**
-   * Return the number of bytes that this UTF-16 string would require in Latin1
-   * format.
-   *
-   *
-   * @param input         the UTF-16 string to convert
-   * @param length        the length of the string in 2-byte code units
-   * (char16_t)
-   * @return the number of bytes required to encode the UTF-16 string as Latin1
-   */
-  simdutf_warn_unused virtual size_t
-  utf16_length_from_latin1(size_t length) const noexcept {
-    return length;
-  }
-#endif // SIMDUTF_FEATURE_UTF16 && SIMDUTF_FEATURE_LATIN1
-
-#if SIMDUTF_FEATURE_UTF16 && SIMDUTF_FEATURE_UTF32
-  /**
-   * Convert possibly broken UTF-32 string into UTF-16LE string.
-   *
-   * During the conversion also validation of the input string is done.
-   * This function is suitable to work with inputs from untrusted sources.
-   *
-   * This function is not BOM-aware.
-   *
-   * @param input         the UTF-32 string to convert
-   * @param length        the length of the string in 4-byte code units
-   * (char32_t)
-   * @param utf16_buffer   the pointer to buffer that can hold conversion result
-   * @return number of written code units; 0 if input is not a valid UTF-32
-   * string
-   */
-  simdutf_warn_unused virtual size_t
-  convert_utf32_to_utf16le(const char32_t *input, size_t length,
-                           char16_t *utf16_buffer) const noexcept = 0;
-
-  /**
-   * Convert possibly broken UTF-32 string into UTF-16BE string.
-   *
-   * During the conversion also validation of the input string is done.
-   * This function is suitable to work with inputs from untrusted sources.
-   *
-   * This function is not BOM-aware.
-   *
-   * @param input         the UTF-32 string to convert
-   * @param length        the length of the string in 4-byte code units
-   * (char32_t)
-   * @param utf16_buffer   the pointer to buffer that can hold conversion result
-   * @return number of written code units; 0 if input is not a valid UTF-32
-   * string
-   */
-  simdutf_warn_unused virtual size_t
-  convert_utf32_to_utf16be(const char32_t *input, size_t length,
-                           char16_t *utf16_buffer) const noexcept = 0;
-
-  /**
-   * Convert possibly broken UTF-32 string into UTF-16LE string and stop on
-   * error.
-   *
-   * During the conversion also validation of the input string is done.
-   * This function is suitable to work with inputs from untrusted sources.
-   *
-   * This function is not BOM-aware.
-   *
-   * @param input         the UTF-32 string to convert
-   * @param length        the length of the string in 4-byte code units
-   * (char32_t)
-   * @param utf16_buffer   the pointer to buffer that can hold conversion result
-   * @return a result pair struct (of type simdutf::result containing the two
-   * fields error and count) with an error code and either position of the error
-   * (in the input in code units) if any, or the number of char16_t written if
-   * successful.
-   */
-  simdutf_warn_unused virtual result convert_utf32_to_utf16le_with_errors(
-      const char32_t *input, size_t length,
-      char16_t *utf16_buffer) const noexcept = 0;
-
-  /**
-   * Convert possibly broken UTF-32 string into UTF-16BE string and stop on
-   * error.
-   *
-   * During the conversion also validation of the input string is done.
-   * This function is suitable to work with inputs from untrusted sources.
-   *
-   * This function is not BOM-aware.
-   *
-   * @param input         the UTF-32 string to convert
-   * @param length        the length of the string in 4-byte code units
-   * (char32_t)
-   * @param utf16_buffer   the pointer to buffer that can hold conversion result
-   * @return a result pair struct (of type simdutf::result containing the two
-   * fields error and count) with an error code and either position of the error
-   * (in the input in code units) if any, or the number of char16_t written if
-   * successful.
-   */
-  simdutf_warn_unused virtual result convert_utf32_to_utf16be_with_errors(
-      const char32_t *input, size_t length,
-      char16_t *utf16_buffer) const noexcept = 0;
-
-  /**
-   * Convert valid UTF-32 string into UTF-16LE string.
-   *
-   * This function assumes that the input string is valid UTF-32.
-   *
-   * This function is not BOM-aware.
-   *
-   * @param input         the UTF-32 string to convert
-   * @param length        the length of the string in 4-byte code units
-   * (char32_t)
-   * @param utf16_buffer   the pointer to a buffer that can hold the conversion
-   * result
-   * @return number of written code units; 0 if conversion is not possible
-   */
-  simdutf_warn_unused virtual size_t
-  convert_valid_utf32_to_utf16le(const char32_t *input, size_t length,
-                                 char16_t *utf16_buffer) const noexcept = 0;
-
-  /**
-   * Convert valid UTF-32 string into UTF-16BE string.
-   *
-   * This function assumes that the input string is valid UTF-32.
-   *
-   * This function is not BOM-aware.
-   *
-   * @param input         the UTF-32 string to convert
-   * @param length        the length of the string in 4-byte code units
-   * (char32_t)
-   * @param utf16_buffer   the pointer to a buffer that can hold the conversion
-   * result
-   * @return number of written code units; 0 if conversion is not possible
-   */
-  simdutf_warn_unused virtual size_t
-  convert_valid_utf32_to_utf16be(const char32_t *input, size_t length,
-                                 char16_t *utf16_buffer) const noexcept = 0;
-#endif // SIMDUTF_FEATURE_UTF16 && SIMDUTF_FEATURE_UTF32
-
-#if SIMDUTF_FEATURE_UTF16
-  /**
-   * Change the endianness of the input. Can be used to go from UTF-16LE to
-   * UTF-16BE or from UTF-16BE to UTF-16LE.
-   *
-   * This function does not validate the input.
-   *
-   * This function is not BOM-aware.
-   *
-   * @param input         the UTF-16 string to process
-   * @param length        the length of the string in 2-byte code units
-   * (char16_t)
-   * @param output        the pointer to a buffer that can hold the conversion
-   * result
-   */
-  virtual void change_endianness_utf16(const char16_t *input, size_t length,
-                                       char16_t *output) const noexcept = 0;
-#endif // SIMDUTF_FEATURE_UTF16
-
-#if SIMDUTF_FEATURE_UTF8 && SIMDUTF_FEATURE_LATIN1
-  /**
-   * Return the number of bytes that this Latin1 string would require in UTF-8
-   * format.
-   *
-   * @param input         the Latin1 string to convert
-   * @param length        the length of the string bytes
-   * @return the number of bytes required to encode the Latin1 string as UTF-8
-   */
-  simdutf_warn_unused virtual size_t
-  utf8_length_from_latin1(const char *input, size_t length) const noexcept = 0;
-#endif // SIMDUTF_FEATURE_UTF8 && SIMDUTF_FEATURE_LATIN1
-
-#if SIMDUTF_FEATURE_UTF8 && SIMDUTF_FEATURE_UTF32
-  /**
-   * Compute the number of bytes that this UTF-32 string would require in UTF-8
-   * format.
-   *
-   * This function does not validate the input. It is acceptable to pass invalid
-   * UTF-32 strings but in such cases the result is implementation defined.
-   *
-   * @param input         the UTF-32 string to convert
-   * @param length        the length of the string in 4-byte code units
-   * (char32_t)
-   * @return the number of bytes required to encode the UTF-32 string as UTF-8
-   */
-  simdutf_warn_unused virtual size_t
-  utf8_length_from_utf32(const char32_t *input,
-                         size_t length) const noexcept = 0;
-#endif // SIMDUTF_FEATURE_UTF8 && SIMDUTF_FEATURE_UTF32
-
-#if SIMDUTF_FEATURE_UTF32 && SIMDUTF_FEATURE_LATIN1
-  /**
-   * Compute the number of bytes that this UTF-32 string would require in Latin1
-   * format.
-   *
-   * This function does not validate the input. It is acceptable to pass invalid
-   * UTF-32 strings but in such cases the result is implementation defined.
-   *
-   * @param length        the length of the string in 4-byte code units
-   * (char32_t)
-   * @return the number of bytes required to encode the UTF-32 string as Latin1
-   */
-  simdutf_warn_unused virtual size_t
-  latin1_length_from_utf32(size_t length) const noexcept {
-    return length;
-  }
-#endif // SIMDUTF_FEATURE_UTF32 && SIMDUTF_FEATURE_LATIN1
-
-#if SIMDUTF_FEATURE_UTF8 && SIMDUTF_FEATURE_LATIN1
-  /**
-   * Compute the number of bytes that this UTF-8 string would require in Latin1
-   * format.
-   *
-   * This function does not validate the input. It is acceptable to pass invalid
-   * UTF-8 strings but in such cases the result is implementation defined.
-   *
-   * @param input         the UTF-8 string to convert
-   * @param length        the length of the string in byte
-   * @return the number of bytes required to encode the UTF-8 string as Latin1
-   */
-  simdutf_warn_unused virtual size_t
-  latin1_length_from_utf8(const char *input, size_t length) const noexcept = 0;
-#endif // SIMDUTF_FEATURE_UTF8 && SIMDUTF_FEATURE_LATIN1
-
-#if SIMDUTF_FEATURE_UTF16 && SIMDUTF_FEATURE_LATIN1
-  /**
-   * Compute the number of bytes that this UTF-16LE/BE string would require in
-   * Latin1 format.
-   *
-   * This function does not validate the input. It is acceptable to pass invalid
-   * UTF-16 strings but in such cases the result is implementation defined.
-   *
-   * This function is not BOM-aware.
-   *
-   * @param input         the UTF-16LE string to convert
-   * @param length        the length of the string in 2-byte code units
-   * (char16_t)
-   * @return the number of bytes required to encode the UTF-16LE string as
-   * Latin1
-   */
-  simdutf_warn_unused virtual size_t
-  latin1_length_from_utf16(size_t length) const noexcept {
-    return length;
-  }
-#endif // SIMDUTF_FEATURE_UTF16 && SIMDUTF_FEATURE_LATIN1
-
-#if SIMDUTF_FEATURE_UTF16 && SIMDUTF_FEATURE_UTF32
-  /**
-   * Compute the number of two-byte code units that this UTF-32 string would
-   * require in UTF-16 format.
-   *
-   * This function does not validate the input. It is acceptable to pass invalid
-   * UTF-32 strings but in such cases the result is implementation defined.
-   *
-   * @param input         the UTF-32 string to convert
-   * @param length        the length of the string in 4-byte code units
-   * (char32_t)
-   * @return the number of bytes required to encode the UTF-32 string as UTF-16
-   */
-  simdutf_warn_unused virtual size_t
-  utf16_length_from_utf32(const char32_t *input,
-                          size_t length) const noexcept = 0;
-#endif // SIMDUTF_FEATURE_UTF16 && SIMDUTF_FEATURE_UTF32
-
-#if SIMDUTF_FEATURE_UTF32 && SIMDUTF_FEATURE_LATIN1
-  /**
-   * Return the number of bytes that this UTF-32 string would require in Latin1
-   * format.
-   *
-   * @param length        the length of the string in 4-byte code units
-   * (char32_t)
-   * @return the number of bytes required to encode the UTF-32 string as Latin1
-   */
-  simdutf_warn_unused virtual size_t
-  utf32_length_from_latin1(size_t length) const noexcept {
-    return length;
-  }
-#endif // SIMDUTF_FEATURE_UTF32 && SIMDUTF_FEATURE_LATIN1
-
-#if SIMDUTF_FEATURE_UTF16 && SIMDUTF_FEATURE_UTF32
-  /**
-   * Compute the number of bytes that this UTF-16LE string would require in
-   * UTF-32 format.
-   *
-   * This function is equivalent to count_utf16le.
-   *
-   * This function does not validate the input. It is acceptable to pass invalid
-   * UTF-16 strings but in such cases the result is implementation defined.
-   *
-   * This function is not BOM-aware.
-   *
-   * @param input         the UTF-16LE string to convert
-   * @param length        the length of the string in 2-byte code units
-   * (char16_t)
-   * @return the number of bytes required to encode the UTF-16LE string as
-   * UTF-32
-   */
-  simdutf_warn_unused virtual size_t
-  utf32_length_from_utf16le(const char16_t *input,
-                            size_t length) const noexcept = 0;
-
-  /**
-   * Compute the number of bytes that this UTF-16BE string would require in
-   * UTF-32 format.
-   *
-   * This function is equivalent to count_utf16be.
-   *
-   * This function does not validate the input. It is acceptable to pass invalid
-   * UTF-16 strings but in such cases the result is implementation defined.
-   *
-   * This function is not BOM-aware.
-   *
-   * @param input         the UTF-16BE string to convert
-   * @param length        the length of the string in 2-byte code units
-   * (char16_t)
-   * @return the number of bytes required to encode the UTF-16BE string as
-   * UTF-32
-   */
-  simdutf_warn_unused virtual size_t
-  utf32_length_from_utf16be(const char16_t *input,
-                            size_t length) const noexcept = 0;
-#endif // SIMDUTF_FEATURE_UTF16 && SIMDUTF_FEATURE_UTF32
-
-#if SIMDUTF_FEATURE_UTF16
-  /**
-   * Count the number of code points (characters) in the string assuming that
-   * it is valid.
-   *
-   * This function assumes that the input string is valid UTF-16LE.
-   * It is acceptable to pass invalid UTF-16 strings but in such cases
-   * the result is implementation defined.
-   *
-   * This function is not BOM-aware.
-   *
-   * @param input         the UTF-16LE string to process
-   * @param length        the length of the string in 2-byte code units
-   * (char16_t)
-   * @return number of code points
-   */
-  simdutf_warn_unused virtual size_t
-  count_utf16le(const char16_t *input, size_t length) const noexcept = 0;
-
-  /**
-   * Count the number of code points (characters) in the string assuming that
-   * it is valid.
-   *
-   * This function assumes that the input string is valid UTF-16BE.
-   * It is acceptable to pass invalid UTF-16 strings but in such cases
-   * the result is implementation defined.
-   *
-   * This function is not BOM-aware.
+   * @return a utf8_result struct. It contains the length of the valid utf8
+   segment, the error code and the count of continuation bytes and four-byte
+   sequences.
    *
-   * @param input         the UTF-16BE string to process
-   * @param length        the length of the string in 2-byte code units
-   * (char16_t)
-   * @return number of code points
+   * Returns a utf8_result
    */
-  simdutf_warn_unused virtual size_t
-  count_utf16be(const char16_t *input, size_t length) const noexcept = 0;
-#endif // SIMDUTF_FEATURE_UTF16
+  virtual simdutf_warn_unused utf8_result
+  validate_utf8_with_counts(const char *buf, size_t len) const noexcept = 0;
 
-#if SIMDUTF_FEATURE_UTF8
   /**
    * Count the number of code points (characters) in the string assuming that
    * it is valid.
@@ -12884,274 +6259,6 @@ public:
    */
   simdutf_warn_unused virtual size_t
   count_utf8(const char *input, size_t length) const noexcept = 0;
-#endif // SIMDUTF_FEATURE_UTF8
-
-#if SIMDUTF_FEATURE_BASE64
-  /**
-   * Provide the maximal binary length in bytes given the base64 input.
-   * As long as the input does not contain ignorable characters (e.g., ASCII
-   * spaces or linefeed characters), the result is exact. In particular, the
-   * function checks for padding characters.
-   *
-   * The function is fast (constant time). It checks up to two characters at
-   * the end of the string. The input is not otherwise validated or read..
-   *
-   * @param input         the base64 input to process
-   * @param length        the length of the base64 input in bytes
-   * @return maximal number of binary bytes
-   */
-  simdutf_warn_unused size_t maximal_binary_length_from_base64(
-      const char *input, size_t length) const noexcept;
-
-  /**
-   * Provide the maximal binary length in bytes given the base64 input.
-   * As long as the input does not contain ignorable characters (e.g., ASCII
-   * spaces or linefeed characters), the result is exact. In particular, the
-   * function checks for padding characters.
-   *
-   * The function is fast (constant time). It checks up to two characters at
-   * the end of the string. The input is not otherwise validated or read.
-   *
-   * @param input         the base64 input to process, in ASCII stored as 16-bit
-   * units
-   * @param length        the length of the base64 input in 16-bit units
-   * @return maximal number of binary bytes
-   */
-  simdutf_warn_unused size_t maximal_binary_length_from_base64(
-      const char16_t *input, size_t length) const noexcept;
-
-  /**
-   * Convert a base64 input to a binary output.
-   *
-   * This function follows the WHATWG forgiving-base64 format, which means that
-   * it will ignore any ASCII spaces in the input. You may provide a padded
-   * input (with one or two equal signs at the end) or an unpadded input
-   * (without any equal signs at the end).
-   *
-   * See https://infra.spec.whatwg.org/#forgiving-base64-decode
-   *
-   * This function will fail in case of invalid input. When last_chunk_options =
-   * loose, there are two possible reasons for failure: the input contains a
-   * number of base64 characters that when divided by 4, leaves a single
-   * remainder character (BASE64_INPUT_REMAINDER), or the input contains a
-   * character that is not a valid base64 character (INVALID_BASE64_CHARACTER).
-   *
-   * You should call this function with a buffer that is at least
-   * maximal_binary_length_from_base64(input, length) bytes long. If you fail to
-   * provide that much space, the function may cause a buffer overflow.
-   *
-   * @param input         the base64 string to process
-   * @param length        the length of the string in bytes
-   * @param output        the pointer to a buffer that can hold the conversion
-   * result (should be at least maximal_binary_length_from_base64(input, length)
-   * bytes long).
-   * @param options       the base64 options to use, can be base64_default or
-   * base64_url, is base64_default by default.
-   * @return a result pair struct (of type simdutf::result containing the two
-   * fields error and count) with an error code and either position of the error
-   * (in the input in bytes) if any, or the number of bytes written if
-   * successful.
-   */
-  simdutf_warn_unused virtual result
-  base64_to_binary(const char *input, size_t length, char *output,
-                   base64_options options = base64_default,
-                   last_chunk_handling_options last_chunk_options =
-                       last_chunk_handling_options::loose) const noexcept = 0;
-
-  /**
-   * Convert a base64 input to a binary output while returning more details
-   * than base64_to_binary.
-   *
-   * This function follows the WHATWG forgiving-base64 format, which means that
-   * it will ignore any ASCII spaces in the input. You may provide a padded
-   * input (with one or two equal signs at the end) or an unpadded input
-   * (without any equal signs at the end).
-   *
-   * See https://infra.spec.whatwg.org/#forgiving-base64-decode
-   *
-   * This function will fail in case of invalid input. When last_chunk_options =
-   * loose, there are two possible reasons for failure: the input contains a
-   * number of base64 characters that when divided by 4, leaves a single
-   * remainder character (BASE64_INPUT_REMAINDER), or the input contains a
-   * character that is not a valid base64 character (INVALID_BASE64_CHARACTER).
-   *
-   * You should call this function with a buffer that is at least
-   * maximal_binary_length_from_base64(input, length) bytes long. If you fail to
-   * provide that much space, the function may cause a buffer overflow.
-   *
-   * @param input         the base64 string to process
-   * @param length        the length of the string in bytes
-   * @param output        the pointer to a buffer that can hold the conversion
-   * result (should be at least maximal_binary_length_from_base64(input, length)
-   * bytes long).
-   * @param options       the base64 options to use, can be base64_default or
-   * base64_url, is base64_default by default.
-   * @return a full_result pair struct (of type simdutf::result containing the
-   * three fields error, input_count and output_count).
-   */
-  simdutf_warn_unused virtual full_result base64_to_binary_details(
-      const char *input, size_t length, char *output,
-      base64_options options = base64_default,
-      last_chunk_handling_options last_chunk_options =
-          last_chunk_handling_options::loose) const noexcept = 0;
-
-  /**
-   * Convert a base64 input to a binary output.
-   *
-   * This function follows the WHATWG forgiving-base64 format, which means that
-   * it will ignore any ASCII spaces in the input. You may provide a padded
-   * input (with one or two equal signs at the end) or an unpadded input
-   * (without any equal signs at the end).
-   *
-   * See https://infra.spec.whatwg.org/#forgiving-base64-decode
-   *
-   * This function will fail in case of invalid input. When last_chunk_options =
-   * loose, there are two possible reasons for failure: the input contains a
-   * number of base64 characters that when divided by 4, leaves a single
-   * remainder character (BASE64_INPUT_REMAINDER), or the input contains a
-   * character that is not a valid base64 character (INVALID_BASE64_CHARACTER).
-   *
-   * You should call this function with a buffer that is at least
-   * maximal_binary_length_from_base64(input, length) bytes long. If you
-   * fail to provide that much space, the function may cause a buffer overflow.
-   *
-   * @param input         the base64 string to process, in ASCII stored as
-   * 16-bit units
-   * @param length        the length of the string in 16-bit units
-   * @param output        the pointer to a buffer that can hold the conversion
-   * result (should be at least maximal_binary_length_from_base64(input, length)
-   * bytes long).
-   * @param options       the base64 options to use, can be base64_default or
-   * base64_url, is base64_default by default.
-   * @return a result pair struct (of type simdutf::result containing the two
-   * fields error and count) with an error code and position of the
-   * INVALID_BASE64_CHARACTER error (in the input in units) if any, or the
-   * number of bytes written if successful.
-   */
-  simdutf_warn_unused virtual result
-  base64_to_binary(const char16_t *input, size_t length, char *output,
-                   base64_options options = base64_default,
-                   last_chunk_handling_options last_chunk_options =
-                       last_chunk_handling_options::loose) const noexcept = 0;
-
-  /**
-   * Convert a base64 input to a binary output while returning more details
-   * than base64_to_binary.
-   *
-   * This function follows the WHATWG forgiving-base64 format, which means that
-   * it will ignore any ASCII spaces in the input. You may provide a padded
-   * input (with one or two equal signs at the end) or an unpadded input
-   * (without any equal signs at the end).
-   *
-   * See https://infra.spec.whatwg.org/#forgiving-base64-decode
-   *
-   * This function will fail in case of invalid input. When last_chunk_options =
-   * loose, there are two possible reasons for failure: the input contains a
-   * number of base64 characters that when divided by 4, leaves a single
-   * remainder character (BASE64_INPUT_REMAINDER), or the input contains a
-   * character that is not a valid base64 character (INVALID_BASE64_CHARACTER).
-   *
-   * You should call this function with a buffer that is at least
-   * maximal_binary_length_from_base64(input, length) bytes long. If you fail to
-   * provide that much space, the function may cause a buffer overflow.
-   *
-   * @param input         the base64 string to process
-   * @param length        the length of the string in bytes
-   * @param output        the pointer to a buffer that can hold the conversion
-   * result (should be at least maximal_binary_length_from_base64(input, length)
-   * bytes long).
-   * @param options       the base64 options to use, can be base64_default or
-   * base64_url, is base64_default by default.
-   * @return a full_result pair struct (of type simdutf::result containing the
-   * three fields error, input_count and output_count).
-   */
-  simdutf_warn_unused virtual full_result base64_to_binary_details(
-      const char16_t *input, size_t length, char *output,
-      base64_options options = base64_default,
-      last_chunk_handling_options last_chunk_options =
-          last_chunk_handling_options::loose) const noexcept = 0;
-
-  /**
-   * Provide the base64 length in bytes given the length of a binary input.
-   *
-   * @param length        the length of the input in bytes
-   * @param options       the base64 options to use, can be base64_default or
-   * base64_url, is base64_default by default.
-   * @return number of base64 bytes
-   */
-  simdutf_warn_unused size_t base64_length_from_binary(
-      size_t length, base64_options options = base64_default) const noexcept;
-
-  /**
-   * Convert a binary input to a base64 output.
-   *
-   * The default option (simdutf::base64_default) uses the characters `+` and
-   * `/` as part of its alphabet. Further, it adds padding (`=`) at the end of
-   * the output to ensure that the output length is a multiple of four.
-   *
-   * The URL option (simdutf::base64_url) uses the characters `-` and `_` as
-   * part of its alphabet. No padding is added at the end of the output.
-   *
-   * This function always succeeds.
-   *
-   * @param input         the binary to process
-   * @param length        the length of the input in bytes
-   * @param output        the pointer to a buffer that can hold the conversion
-   * result (should be at least base64_length_from_binary(length) bytes long)
-   * @param options       the base64 options to use, can be base64_default or
-   * base64_url, is base64_default by default.
-   * @return number of written bytes, will be equal to
-   * base64_length_from_binary(length, options)
-   */
-  virtual size_t
-  binary_to_base64(const char *input, size_t length, char *output,
-                   base64_options options = base64_default) const noexcept = 0;
-
-  /**
-   * Convert a binary input to a base64 output with lines of given length.
-   * Lines are separated by a single linefeed character.
-   *
-   * The default option (simdutf::base64_default) uses the characters `+` and
-   * `/` as part of its alphabet. Further, it adds padding (`=`) at the end of
-   * the output to ensure that the output length is a multiple of four.
-   *
-   * The URL option (simdutf::base64_url) uses the characters `-` and `_` as
-   * part of its alphabet. No padding is added at the end of the output.
-   *
-   * This function always succeeds.
-   *
-   * @param input         the binary to process
-   * @param length        the length of the input in bytes
-   * @param output        the pointer to a buffer that can hold the conversion
-   * result (should be at least base64_length_from_binary_with_lines(length,
-   * options, line_length) bytes long)
-   * @param line_length   the length of each line, values smaller than 4 are
-   * interpreted as 4
-   * @param options       the base64 options to use, can be base64_default or
-   * base64_url, is base64_default by default.
-   * @return number of written bytes, will be equal to
-   * base64_length_from_binary_with_lines(length, options, line_length)
-   */
-  virtual size_t binary_to_base64_with_lines(
-      const char *input, size_t length, char *output,
-      size_t line_length = simdutf::default_line_length,
-      base64_options options = base64_default) const noexcept = 0;
-
-  /**
-   * Find the first occurrence of a character in a string. If the character is
-   * not found, return a pointer to the end of the string.
-   * @param start        the start of the string
-   * @param end          the end of the string
-   * @param character    the character to find
-   * @return a pointer to the first occurrence of the character in the string,
-   * or a pointer to the end of the string if the character is not found.
-   *
-   */
-  virtual const char *find(const char *start, const char *end,
-                           char character) const noexcept = 0;
-  virtual const char16_t *find(const char16_t *start, const char16_t *end,
-                               char16_t character) const noexcept = 0;
-#endif // SIMDUTF_FEATURE_BASE64
 
 #ifdef SIMDUTF_INTERNAL_TESTS
   // This method is exported only in developer mode, its purpose
@@ -13164,7 +6271,7 @@ public:
 
   struct TestProcedure {
     // display name
-    std::string name;
+    std::string_view name;
 
     // procedure should return whether given test pass or not
     void (*procedure)(const implementation &);
@@ -13175,7 +6282,12 @@ public:
 
 protected:
   /** @private Construct an implementation with the given name and description.
-   * For subclasses. */
+   * For subclasses.
+   * @param name the name of this implementation
+   * @param description a description of this implementation
+   * @param required_instruction_sets the instruction sets this implementation
+   * requires
+   */
   simdutf_really_inline implementation(const char *name,
                                        const char *description,
                                        uint32_t required_instruction_sets)
@@ -13232,7 +6344,7 @@ public:
    * @param name the implementation to find, e.g. "westmere", "haswell", "arm64"
    * @return the implementation, or nullptr if the parse failed.
    */
-  const implementation *operator[](const std::string &name) const noexcept {
+  const implementation *operator[](std::string_view name) const noexcept {
     for (const implementation *impl : *this) {
       if (impl->name() == name) {
         return impl;
@@ -13318,245 +6430,78 @@ get_active_implementation();
 
 } // namespace simdutf
 
-#if SIMDUTF_FEATURE_BASE64
-  // this header is not part of the public api
-/* begin file include/simdutf/base64_implementation.h */
-#ifndef SIMDUTF_BASE64_IMPLEMENTATION_H
-#define SIMDUTF_BASE64_IMPLEMENTATION_H
-
-// this is not part of the public api
+#if SIMDUTF_CPLUSPLUS23 && SIMDUTF_FEATURE_BASE64
 
 namespace simdutf {
+namespace literals {
 
-template <typename chartype>
-simdutf_warn_unused simdutf_constexpr23 result slow_base64_to_binary_safe_impl(
-    const chartype *input, size_t length, char *output, size_t &outlen,
-    base64_options options,
-    last_chunk_handling_options last_chunk_options) noexcept {
-  const bool ignore_garbage = (options & base64_default_accept_garbage) != 0;
-  auto ri = simdutf::scalar::base64::find_end(input, length, options);
-  size_t equallocation = ri.equallocation;
-  size_t equalsigns = ri.equalsigns;
-  length = ri.srclen;
-  size_t full_input_length = ri.full_input_length;
-  (void)full_input_length;
-  if (length == 0) {
-    outlen = 0;
-    if (!ignore_garbage && equalsigns > 0) {
-      return {INVALID_BASE64_CHARACTER, equallocation};
-    }
-    return {SUCCESS, 0};
-  }
+namespace detail {
 
-  // The parameters of base64_tail_decode_safe are:
-  // - dst: the output buffer
-  // - outlen: the size of the output buffer
-  // - srcr: the input buffer
-  // - length: the size of the input buffer
-  // - padded_characters: the number of padding characters
-  // - options: the options for the base64 decoder
-  // - last_chunk_options: the options for the last chunk
-  // The function will return the number of bytes written to the output buffer
-  // and the number of bytes read from the input buffer.
-  // The function will also return an error code if the input buffer is not
-  // valid base64.
-  full_result r = scalar::base64::base64_tail_decode_safe(
-      output, outlen, input, length, equalsigns, options, last_chunk_options);
-  r = scalar::base64::patch_tail_result(r, 0, 0, equallocation,
-                                        full_input_length, last_chunk_options);
-  outlen = r.output_count;
-  if (!is_partial(last_chunk_options) && r.error == error_code::SUCCESS &&
-      equalsigns > 0) {
-    // additional checks
-    if ((outlen % 3 == 0) || ((outlen % 3) + 1 + equalsigns != 4)) {
-      r.error = error_code::INVALID_BASE64_CHARACTER;
+// the detail namespace is not part of the public api
+
+template <std::size_t N> struct base64_literal_helper {
+  std::array<char, N - 1> storage{};
+  static constexpr std::size_t size() noexcept { return N - 1; }
+  consteval base64_literal_helper(const char (&str)[N]) {
+    for (std::size_t i = 0; i < size(); i++) {
+      storage[i] = str[i];
     }
   }
-  return {r.error, r.input_count}; // we cannot return r itself because it gets
-                                   // converted to error/output_count
+};
+
+template <std::size_t InputLen> struct base64_decode_result {
+  static constexpr std::size_t max_out = (InputLen + 3) / 4 * 3;
+  std::array<char, max_out> buffer{};
+  std::size_t output_count{};
+};
+
+template <std::size_t InputLen>
+consteval auto base64_decode_literal(const char *str) {
+  base64_decode_result<InputLen> result{};
+  auto r = scalar::base64::base64_to_binary_details_impl(
+      str, InputLen, result.buffer.data(), base64_default, loose);
+  if (r.error != error_code::SUCCESS) {
+  #if __cpp_lib_unreachable >= 202202L
+    std::unreachable(); // invalid base64 input in _base64 literal
+  #else
+    // workaround for older stdlib
+    throw "invalid base64 input in _base64 literal";
+  #endif
+  }
+  result.output_count = r.output_count;
+  return result;
 }
 
-template <typename chartype>
-simdutf_warn_unused simdutf_constexpr23 result base64_to_binary_safe_impl(
-    const chartype *input, size_t length, char *output, size_t &outlen,
-    base64_options options,
-    last_chunk_handling_options last_chunk_handling_options,
-    bool decode_up_to_bad_char) noexcept {
-  static_assert(std::is_same<chartype, char>::value ||
-                    std::is_same<chartype, char16_t>::value,
-                "Only char and char16_t are supported.");
-  size_t remaining_input_length = length;
-  size_t remaining_output_length = outlen;
-  size_t input_position = 0;
-  size_t output_position = 0;
-
-  // We also do a first pass using the fast path to decode as much as possible
-  size_t safe_input = (std::min)(
-      remaining_input_length,
-      base64_length_from_binary(remaining_output_length / 3 * 3, options));
-  bool done_with_partial = (safe_input == remaining_input_length);
-  simdutf::full_result r;
-
-#if SIMDUTF_CPLUSPLUS23
-  if consteval {
-    r = scalar::base64::base64_to_binary_details_impl(
-        input + input_position, safe_input, output + output_position, options,
-        done_with_partial
-            ? last_chunk_handling_options
-            : simdutf::last_chunk_handling_options::only_full_chunks);
-  } else
-#endif
-  {
-    r = get_active_implementation()->base64_to_binary_details(
-        input + input_position, safe_input, output + output_position, options,
-        done_with_partial
-            ? last_chunk_handling_options
-            : simdutf::last_chunk_handling_options::only_full_chunks);
+template <base64_literal_helper a> consteval auto base64_make_array() {
+  constexpr auto decoded = base64_decode_literal<a.size()>(a.storage.data());
+  std::array<char, decoded.output_count> ret{};
+  for (std::size_t i = 0; i < decoded.output_count; i++) {
+    ret[i] = decoded.buffer[i];
   }
-  simdutf_log_assert(r.input_count <= safe_input,
-                     "You should not read more than safe_input");
-  simdutf_log_assert(r.output_count <= remaining_output_length,
-                     "You should not write more than remaining_output_length");
-  // Technically redundant, but we want to be explicit about it.
-  input_position += r.input_count;
-  output_position += r.output_count;
-  remaining_input_length -= r.input_count;
-  remaining_output_length -= r.output_count;
-  if (r.error != simdutf::error_code::SUCCESS) {
-    // There is an error. We return.
-    if (decode_up_to_bad_char &&
-        r.error == error_code::INVALID_BASE64_CHARACTER) {
-      return slow_base64_to_binary_safe_impl(
-          input, length, output, outlen, options, last_chunk_handling_options);
-    }
-    outlen = output_position;
-    return {r.error, input_position};
-  }
-
-  if (done_with_partial) {
-    // We are done. We have decoded everything.
-    outlen = output_position;
-    return {simdutf::error_code::SUCCESS, input_position};
-  }
-  // We have decoded some data, but we still have some data to decode.
-  // We need to decode the rest of the input buffer.
-  r = simdutf::scalar::base64::base64_to_binary_details_safe_impl(
-      input + input_position, remaining_input_length, output + output_position,
-      remaining_output_length, options, last_chunk_handling_options);
-  input_position += r.input_count;
-  output_position += r.output_count;
-  remaining_input_length -= r.input_count;
-  remaining_output_length -= r.output_count;
-
-  if (r.error != simdutf::error_code::SUCCESS) {
-    // There is an error. We return.
-    if (decode_up_to_bad_char &&
-        r.error == error_code::INVALID_BASE64_CHARACTER) {
-      return slow_base64_to_binary_safe_impl(
-          input, length, output, outlen, options, last_chunk_handling_options);
-    }
-    outlen = output_position;
-    return {r.error, input_position};
-  }
-  if (input_position < length) {
-    // We cannot process the entire input in one go, so we need to
-    // process it in two steps: first the fast path, then the slow path.
-    // In some cases, the processing might 'eat up' trailing ignorable
-    // characters in the fast path, but that can be a problem.
-    // suppose we have just white space followed by a single base64 character.
-    // If we first process the white space with the fast path, it will
-    // eat all of it. But, by the JavaScript standard, we should consume
-    // no character. See
-    // https://tc39.es/proposal-arraybuffer-base64/spec/#sec-frombase64
-    while (input_position > 0 &&
-           base64_ignorable(input[input_position - 1], options)) {
-      input_position--;
-    }
-  }
-  outlen = output_position;
-  return {simdutf::error_code::SUCCESS, input_position};
+  return ret;
 }
 
-} // namespace simdutf
-#endif // SIMDUTF_BASE64_IMPLEMENTATION_H
-/* end file include/simdutf/base64_implementation.h */
+} // namespace detail
 
-namespace simdutf {
-  #if SIMDUTF_SPAN
 /**
- * @brief span overload
- * @return a tuple of result and outlen
+ * User-defined literal for compile-time base64 decoding.
+ *
+ * Usage:
+ *   using namespace simdutf::literals;
+ *   constexpr auto decoded = "SGVsbG8gV29ybGQh"_base64;
+ *   // decoded is a std::array<char, 12> containing "Hello World!"
+ *
+ * The input must be valid base64. Whitepace is allowed and ignored.
+ * A compilation error occurs if the input is invalid.
  */
-simdutf_really_inline
-    simdutf_constexpr23 simdutf_warn_unused std::tuple<result, std::size_t>
-    base64_to_binary_safe(
-        const detail::input_span_of_byte_like auto &input,
-        detail::output_span_of_byte_like auto &&binary_output,
-        base64_options options = base64_default,
-        last_chunk_handling_options last_chunk_options = loose,
-        bool decode_up_to_bad_char = false) noexcept {
-  size_t outlen = binary_output.size();
-    #if SIMDUTF_CPLUSPLUS23
-  if consteval {
-    using CInput = std::decay_t<decltype(*input.data())>;
-    static_assert(std::is_same_v<CInput, char>,
-                  "sorry, the constexpr implementation is for now limited to "
-                  "input of type char");
-    using COutput = std::decay_t<decltype(*binary_output.data())>;
-    static_assert(std::is_same_v<COutput, char>,
-                  "sorry, the constexpr implementation is for now limited to "
-                  "output of type char");
-    auto r = base64_to_binary_safe_impl(
-        input.data(), input.size(), binary_output.data(), outlen, options,
-        last_chunk_options, decode_up_to_bad_char);
-    return {r, outlen};
-  } else
-    #endif
-  {
-    auto r = base64_to_binary_safe_impl<char>(
-        reinterpret_cast<const char *>(input.data()), input.size(),
-        reinterpret_cast<char *>(binary_output.data()), outlen, options,
-        last_chunk_options, decode_up_to_bad_char);
-    return {r, outlen};
-  }
+template <detail::base64_literal_helper a> consteval auto operator""_base64() {
+  return detail::base64_make_array<a>();
 }
 
-    #if SIMDUTF_SPAN
-/**
- * @brief span overload
- * @return a tuple of result and outlen
- */
-simdutf_really_inline
-    simdutf_warn_unused simdutf_constexpr23 std::tuple<result, std::size_t>
-    base64_to_binary_safe(
-        std::span<const char16_t> input,
-        detail::output_span_of_byte_like auto &&binary_output,
-        base64_options options = base64_default,
-        last_chunk_handling_options last_chunk_options = loose,
-        bool decode_up_to_bad_char = false) noexcept {
-  size_t outlen = binary_output.size();
-      #if SIMDUTF_CPLUSPLUS23
-  if consteval {
-    auto r = base64_to_binary_safe_impl(
-        input.data(), input.size(), binary_output.data(), outlen, options,
-        last_chunk_options, decode_up_to_bad_char);
-    return {r, outlen};
-  } else
-      #endif
-  {
-    auto r = base64_to_binary_safe(
-        input.data(), input.size(),
-        reinterpret_cast<char *>(binary_output.data()), outlen, options,
-        last_chunk_options, decode_up_to_bad_char);
-    return {r, outlen};
-  }
-}
-    #endif // SIMDUTF_SPAN
-
-  #endif // SIMDUTF_SPAN
+} // namespace literals
 } // namespace simdutf
 
-#endif // SIMDUTF_FEATURE_BASE64
+#endif // SIMDUTF_CPLUSPLUS23 && SIMDUTF_FEATURE_BASE64
 
 #endif // SIMDUTF_IMPLEMENTATION_H
 /* end file include/simdutf/implementation.h */

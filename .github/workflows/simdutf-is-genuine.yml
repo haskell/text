@@ -12,7 +12,8 @@ jobs:
 
       - name: Check if vendored simdutf is genuine
         run: |
-          cd simdutf
-          curl -L https://github.com/simdutf/simdutf/releases/download/v8.0.0/singleheader.zip -O
-          unzip -o singleheader.zip
+          VERSION=9.6.0
+          git clone --depth 1 --branch v$VERSION https://github.com/simdutf/simdutf upstream
+          python3 upstream/singleheader/amalgamate.py --no-readme --no-zip --with-utf8
+          mv upstream/singleheader/simdutf.{h,cpp} simdutf/
           git diff --exit-code

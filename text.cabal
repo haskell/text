@@ -64,7 +64,6 @@ extra-source-files:
     scripts/*.hs
     simdutf/LICENSE-APACHE
     simdutf/LICENSE-MIT
-    simdutf/simdutf_c.h
     simdutf/simdutf.h
     tests/literal-rule-test.sh
     tests/LiteralRuleTest.hs
@@ -77,21 +76,11 @@ flag developer
   default: False
   manual: True
 
-flag simdutf
-  description: use simdutf library, causes Data.Text.Internal.Validate.Simd to be exposed
-  default: True
-  manual: True
-
 flag pure-haskell
-  description: Don't use text's standard C routines
-    NB: This feature is not fully implemented. Several C routines are still in
-    use.
-
+  description: Don't use text's standard C routines or C++ (simdutf)
     When this flag is true, text will use pure Haskell variants of the
     routines. This is not recommended except for use with GHC's JavaScript
     backend.
-
-    This flag also disables simdutf.
 
   default: False
   manual: True
@@ -112,38 +101,17 @@ library
       c-sources: cbits/aarch64/measure_off.c
     else
       c-sources: cbits/measure_off.c
-
-  hs-source-dirs: src
-
-  if flag(simdutf) && !(arch(javascript) || flag(pure-haskell))
     exposed-modules: Data.Text.Internal.Validate.Simd
     include-dirs: simdutf
-    c-sources: simdutf/hs_simdutf.c
-    cxx-sources: simdutf/simdutf.cpp
-    cxx-options: -std=c++17
+    cxx-sources: simdutf/hs_simdutf.cpp simdutf/simdutf.cpp
+    cxx-options: -std=c++17 -fno-rtti -fno-exceptions -DSIMDUTF_NO_LIBCXX=1
     cpp-options: -DSIMDUTF
-    if impl(ghc >= 9.4)
-      build-depends: system-cxx-std-lib == 1.0
-    elif os(darwin) || os(freebsd)
-      extra-libraries: c++
-    elif os(openbsd)
-      extra-libraries: c++ c++abi pthread
-    elif os(windows)
-      -- GHC's Windows toolchain is based on clang/libc++ in GHC 9.4 and later
-      if impl(ghc < 9.3)
-        extra-libraries: stdc++
-      else
-        extra-libraries: c++ c++abi
-    elif arch(wasm32)
+    if arch(wasm32)
       cpp-options: -DSIMDUTF_NO_THREADS
-      cxx-options: -fno-exceptions
-      extra-libraries: c++ c++abi
-    else
-      extra-libraries: stdc++
 
   -- Certain version of GHC crash on Windows, when TemplateHaskell encounters C++.
   -- https://gitlab.haskell.org/ghc/ghc/-/issues/19417
-  if flag(simdutf) && os(windows) && impl(ghc >= 8.8 && < 8.10.5 || == 9.0.1)
+  if !flag(pure-haskell) && os(windows) && impl(ghc >= 8.8 && < 8.10.5 || == 9.0.1)
     build-depends: base < 0
 
   -- For GHC 8.2, 8.6.3 and 8.10.1 even TH + C crash Windows linker.
@@ -158,11 +126,7 @@ library
   if (arch(aarch64) || arch(arm)) && impl(ghc == 9.2.1)
     build-depends: base < 0
 
-  -- NetBSD + GHC 9.2.1 + TH + C++ does not work together.
-  -- https://gitlab.haskell.org/ghc/ghc/-/issues/22577
-  if flag(simdutf) && os(netbsd) && impl(ghc < 9.4)
-    build-depends: base < 0
-
+  hs-source-dirs: src
   exposed-modules:
     Data.Text
     Data.Text.Array
