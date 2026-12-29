@@ -118,26 +118,10 @@ library
     exposed-modules: Data.Text.Internal.Validate.Simd
     include-dirs: simdutf
     cxx-sources: simdutf/hs_simdutf.cpp simdutf/simdutf.cpp
-    cxx-options: -std=c++17
+    cxx-options: -std=c++17 -fno-rtti -fno-exceptions -DSIMDUTF_NO_LIBCXX=1
     cpp-options: -DSIMDUTF
-    if impl(ghc >= 9.4)
-      build-depends: system-cxx-std-lib == 1.0
-    elif os(darwin) || os(freebsd)
-      extra-libraries: c++
-    elif os(openbsd)
-      extra-libraries: c++ c++abi pthread
-    elif os(windows)
-      -- GHC's Windows toolchain is based on clang/libc++ in GHC 9.4 and later
-      if impl(ghc < 9.3)
-        extra-libraries: stdc++
-      else
-        extra-libraries: c++ c++abi
-    elif arch(wasm32)
+    if arch(wasm32)
       cpp-options: -DSIMDUTF_NO_THREADS
-      cxx-options: -fno-exceptions
-      extra-libraries: c++ c++abi
-    else
-      extra-libraries: stdc++
 
   -- Certain version of GHC crash on Windows, when TemplateHaskell encounters C++.
   -- https://gitlab.haskell.org/ghc/ghc/-/issues/19417
