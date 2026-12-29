@@ -218,6 +218,7 @@ library
     Data.Text.Show
     Data.Text.Internal.Exception
     Data.Text.Internal.Measure
+    Data.Text.Internal.Read.Double
     Data.Text.Internal.Reverse
     Data.Text.Internal.Transformation
     Data.Text.Internal.IsAscii
