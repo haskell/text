@@ -43,6 +43,6 @@ jobs:
           main = return ()
           ( traceM (unpack (pack "test")) >> pure [] )
           EOF
-          cabal build -f-simdutf --disable-tests --disable-benchmarks
-          cabal exec -f-simdutf --disable-tests --disable-benchmarks ghc -- THLinkTest.hs
+          cabal build --disable-tests --disable-benchmarks
+          cabal exec --disable-tests --disable-benchmarks ghc -- THLinkTest.hs
         shell: bash
